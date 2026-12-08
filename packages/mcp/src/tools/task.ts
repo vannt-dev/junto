@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { join } from "node:path"
 import { execa } from "execa"
 import {
-  juntoDir, planApproval, readActiveId, readConfig, readPlanDigest, readTask, requiredPhases, setActiveId, taskDir, updateTask, writeTask,
+  juntoDir, planApproval, readActiveId, readConfig, readPlanDigest, readRetryNote, readTask, requiredPhases, setActiveId, taskDir, updateTask,
+  writeTask,
   SCHEMA_VERSION, canEnter, canRaiseSize,
   type GateStatus, type Size, type SizeChange, type Task,
 } from "@junto/core"
@@ -176,8 +177,12 @@ function finish(ctx: ToolContext): string {
   mkdirSync(join(juntoDir(ctx.root), "archive"), { recursive: true })
 
   const gateLines = Object.entries(task.gates)
-    .map(([n, g]) => `- ${n}: ${g.verdict === null ? "not run" : g.stale ? "stale" : "run"}${g.required ? " (required)" : ""}`
-      + (config.gates[n]?.cwd === undefined ? "" : ` (cwd: ${config.gates[n]?.cwd})`))
+    .map(([n, g]) => {
+      const retry = g.verdict === null || g.stale ? null : readRetryNote(ctx.root, id, g.verdict)
+      return `- ${n}: ${g.verdict === null ? "not run" : g.stale ? "stale" : "run"}${g.required ? " (required)" : ""}`
+        + (retry === null ? "" : ` [${retry}]`)
+        + (config.gates[n]?.cwd === undefined ? "" : ` (cwd: ${config.gates[n]?.cwd})`)
+    })
     .join("\n")
   const manual = readManualChecks(from)
   const manualSection = manual.length === 0

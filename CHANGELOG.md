@@ -4,6 +4,10 @@ All notable changes to junto are documented in this file. The project follows Se
 
 ## [Unreleased]
 
+### Added
+
+- Flaky gate retries. A command gate in `.junto/config.json` can set `retries` (0 to 5, default 0) to run again after a failed run. If a later run passes, the gate passes but is marked FLAKY: the verdict records `flaky: true` and every run's state, exit code and duration in `attempts`, and the verify result, status, the board, the finish summary and `junto__report` show the mark. A gate that fails every run fails as before, with all runs recorded, and counts once towards the failure streak. A gate that cannot start is not retried, and a gate without `retries` runs once as today. Review gates do not take `retries`.
+
 ## [0.14.0] - 2026-11-24
 
 ### Added

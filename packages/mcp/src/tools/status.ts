@@ -17,6 +17,7 @@ export async function statusTool(ctx: ToolContext, input: StatusInput = {}): Pro
   if (summary === null) return "No active task. Run /junto:start to create one."
   const { task } = summary
   const gates = summary.gates.map(gate => `- ${gate.name}: ${gate.required ? "required" : "optional"}, ${gate.state}`
+    + (gate.retry === undefined ? "" : ` [${gate.retry}]`)
     + (gate.cwd === undefined ? "" : ` (cwd: ${gate.cwd})`))
 
   return `# Junto status\n\n`

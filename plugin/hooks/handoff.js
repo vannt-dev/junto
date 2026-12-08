@@ -4144,6 +4144,7 @@ function gateCwdProblem(cwd) {
   }
   return null;
 }
+var MAX_GATE_RETRIES = 5;
 var gateSpecSchema = external_exports.object({
   type: external_exports.enum(["command", "review"]).optional(),
   argv: external_exports.array(external_exports.string()).min(1).optional(),
@@ -4154,13 +4155,18 @@ var gateSpecSchema = external_exports.object({
   /** Directory the command runs in, relative to the project root. */
   cwd: external_exports.string().optional(),
   /** Merged over the process environment; values may reference `${VAR}` from it. */
-  env: external_exports.record(external_exports.string(), external_exports.string()).optional()
+  env: external_exports.record(external_exports.string(), external_exports.string()).optional(),
+  /**
+   * Extra runs allowed after a failed run, for a known-flaky command. A later pass still passes
+   * but the verdict is marked flaky. Capped because each retry can take up to timeoutMs.
+   */
+  retries: external_exports.number().int().min(0).max(MAX_GATE_RETRIES).optional()
 }).superRefine((spec, ctx) => {
   const command = (spec.type ?? "command") === "command";
   if (command && spec.argv === void 0) {
     ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message: "A command gate requires argv", path: ["argv"] });
   }
-  for (const field of ["cwd", "env"]) {
+  for (const field of ["cwd", "env", "retries"]) {
     if (!command && spec[field] !== void 0) {
       ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message: `${field} is only supported on a command gate`, path: [field] });
     }

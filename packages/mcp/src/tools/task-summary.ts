@@ -1,7 +1,8 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import {
-  baseDriftMessage, canEnter, planApproval, readActiveId, readConfig, readTask, requiredPhases, sizeRaisedPastPlan, taskBaseDrift, taskDir,
+  baseDriftMessage, canEnter, planApproval, readActiveId, readConfig, readRetryNote, readTask, requiredPhases, sizeRaisedPastPlan, taskBaseDrift,
+  taskDir,
   type BoardGate, type GateState, type Phase, type Size, type Task,
 } from "@junto/core"
 import { buildTransitionContext } from "./advance.js"
@@ -83,9 +84,13 @@ export async function summarizeActiveTask(root: string): Promise<TaskSummary | n
 
   const gates = Object.entries(task.gates).map(([name, gate]) => {
     const cwd = config.gates[name]?.cwd
+    const state = gateState(gate, transitionContext.verdictStates[name] ?? null)
+    // A stale or unreadable verdict is not current evidence, so its attempts are not shown either.
+    const retry = state === "pass" || state === "fail" ? readRetryNote(root, task.id, gate.verdict) : null
     return {
-      name, required: gate.required, state: gateState(gate, transitionContext.verdictStates[name] ?? null),
+      name, required: gate.required, state,
       ...(cwd === undefined ? {} : { cwd }),
+      ...(retry === null ? {} : { retry }),
     }
   })
 

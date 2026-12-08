@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { readActiveId, readTask } from "@junto/core"
+import { readActiveId, readTask, renderBoard, writeTask } from "@junto/core"
+import { statusTool } from "../src/tools/status.js"
 import { taskTool } from "../src/tools/task.js"
 import { verifyTool } from "../src/tools/verify.js"
 
@@ -54,7 +55,6 @@ describe("verifyTool", () => {
     const id = readActiveId(root)!
     const before = readTask(root, id)
     before.gates.tests!.stale = true
-    const { writeTask } = await import("@junto/core")
     writeTask(root, before)
 
     await verifyTool(ctx(), {})
@@ -161,5 +161,63 @@ describe("verifyTool", () => {
     await taskTool(ctx(), { action: "start", title: "X", size: "small" })
     const out = await verifyTool(ctx(), {})
     expect(out).toMatch(/## web - pass \(\d+ms, cwd: packages\/web\)/)
+  })
+})
+
+describe("verifyTool retries", () => {
+  // Counts its runs in a file in the project root and fails until run number `passOn`.
+  const counting = (passOn: number) => ({
+    argv: ["node", "-e",
+      "const fs=require('fs');const n=(fs.existsSync('runs')?Number(fs.readFileSync('runs','utf-8')):0)+1;"
+        + `fs.writeFileSync('runs',String(n));process.exit(n>=${passOn}?0:4)`],
+    required: true,
+    retries: 2,
+  })
+  const setupRetries = (gate: ReturnType<typeof counting>) => {
+    setup({})
+    writeFileSync(join(root, ".junto", "config.json"), JSON.stringify({ schemaVersion: 1, gates: { tests: gate } }))
+  }
+
+  it("passes a flaky gate, marks it FLAKY in the result and status, and resets the streak", async () => {
+    setupRetries(counting(2))
+    await taskTool(ctx(), { action: "start", title: "X", size: "small" })
+    const id = readActiveId(root) ?? ""
+    const task = readTask(root, id)
+    if (task.gates.tests) task.gates.tests.failStreak = 2
+    writeTask(root, task)
+
+    const out = await verifyTool(ctx(), {})
+    expect(out).toMatch(/## tests - pass, FLAKY: passed on attempt 2 \(exit 4, 0\)/)
+    expect(readTask(root, id).gates.tests?.failStreak).toBe(0)
+
+    const status = await statusTool(ctx())
+    expect(status).toMatch(/- tests: required, pass \[FLAKY: passed on attempt 2 \(exit 4, 0\)\]/)
+  })
+
+  it("fails a gate that fails every attempt, lists the attempts and counts one failure", async () => {
+    setupRetries(counting(99))
+    await taskTool(ctx(), { action: "start", title: "X", size: "small" })
+    const id = readActiveId(root) ?? ""
+
+    const out = await verifyTool(ctx(), {})
+    expect(out).toMatch(/## tests - fail, failed all 3 attempts \(exit 4, 4, 4\)/)
+    expect(readTask(root, id).gates.tests?.failStreak).toBe(1)
+    expect(await statusTool(ctx())).toMatch(/- tests: required, fail \[failed all 3 attempts/)
+  })
+
+  it("keeps the plain result for a gate that passes on the first attempt", async () => {
+    setupRetries(counting(1))
+    await taskTool(ctx(), { action: "start", title: "X", size: "small" })
+    const out = await verifyTool(ctx(), {})
+    expect(out).toMatch(/## tests - pass \(\d+ms\)/)
+    expect(out).not.toMatch(/FLAKY/)
+  })
+
+  it("shows the flaky mark on the HTML board", () => {
+    const html = renderBoard([{ path: "/p", branch: "main", current: true, task: {
+      id: "t", title: "T", size: "small", phase: "verify", next: "-", blockers: "none", baseWarning: null,
+      gates: [{ name: "tests", required: true, state: "pass", retry: "FLAKY: passed on attempt 2 (exit 4, 0)" }],
+    } }], new Date(0))
+    expect(html).toMatch(/FLAKY: passed on attempt 2 \(exit 4, 0\)/)
   })
 })

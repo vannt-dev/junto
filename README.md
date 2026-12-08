@@ -199,6 +199,36 @@ A command gate runs in the project root with junto's own environment unless it s
   result and the `summary.md` written by `/junto:finish` show a gate's `cwd`.
 - `cwd` and `env` apply to command gates only; a review gate that sets them is rejected.
 
+## Flaky gate retries
+
+A command that sometimes fails for reasons outside the change (a slow test server, a timing-sensitive
+test) can be allowed to run again. Set `retries` on that gate only:
+
+```json
+{
+  "schemaVersion": 1,
+  "gates": {
+    "e2e": { "argv": ["npm", "run", "e2e"], "required": true, "retries": 2 }
+  }
+}
+```
+
+- `retries` is the number of extra runs after a failed run, from 0 to 5. The default is 0: a gate
+  without it runs once, exactly as before. Each run can take up to the gate's `timeoutMs`.
+- Only a failure is retried, including a timeout. A gate that cannot start (missing tool, bad `cwd`,
+  unset `${NAME}`) is `skipped` at once and not retried.
+- If a later run passes, the gate passes but is marked **FLAKY**. Its verdict has `"flaky": true` and
+  `attempts`, a list with each run's `state`, `exitCode` and `durationMs`; `exitCode` and
+  `durationMs` at the top are the last run's exit code and the total time. The log keeps every run's
+  output under an `--- attempt N of M: ... ---` header.
+- If every run fails, the gate fails as it would without `retries`, with all runs listed in
+  `attempts`. One verify counts as one failure towards the Stop hook's three-failure limit.
+- The mark is never hidden: the verify result (`pass, FLAKY: passed on attempt 2 (exit 1, 0)`),
+  `/junto:status`, the board, the `summary.md` written by `/junto:finish` and `junto__report`
+  (`retriedGates`) all show it. Fix the cause when you can; `retries` keeps a known flake from
+  blocking the task, it does not make the flake go away.
+- `retries` applies to command gates only; a review gate that sets it is rejected.
+
 ## Hooks: only in a junto project
 
 The plugin installs five hooks. Each first looks for a `.junto/` directory in the working directory

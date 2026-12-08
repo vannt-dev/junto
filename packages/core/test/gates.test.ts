@@ -215,3 +215,73 @@ describe("gateEnv", () => {
     expect(gateEnv({ path: "a" }, { PATH: "b" }, "linux")).toEqual({ path: "a", PATH: "b" })
   })
 })
+
+describe("runGate retries", () => {
+  // Counts its runs in a file in the gate cwd (the project root) and fails until run number `passOn`.
+  const counting = (passOn: number) => [
+    "node", "-e",
+    "const fs=require('fs');const n=(fs.existsSync('runs')?Number(fs.readFileSync('runs','utf-8')):0)+1;"
+      + "fs.writeFileSync('runs',String(n));console.log('run '+n);"
+      + `process.exit(n>=${passOn}?0:7)`,
+  ]
+  const runs = () => Number(readFileSync(join(root, "runs"), "utf-8"))
+  const runSpec = (spec: Record<string, unknown>) =>
+    runGate({ root, taskId, name: "g", spec: { required: true, ...spec } as GateSpec, runner: "test@0" })
+  const log = () => readFileSync(join(root, ".junto", "tasks", taskId, "verdicts", "g.log"), "utf-8")
+
+  it("passes a gate that fails then passes, marks it flaky and records every attempt", async () => {
+    const v = await runSpec({ argv: counting(2), retries: 2 })
+    expect(runs()).toBe(2)
+    expect(v.state).toBe("pass")
+    expect(v.exitCode).toBe(0)
+    expect(v.flaky).toBe(true)
+    expect(v.attempts?.map(a => a.exitCode)).toEqual([7, 0])
+    expect(v.attempts?.map(a => a.state)).toEqual(["fail", "pass"])
+    for (const attempt of v.attempts ?? []) expect(attempt.durationMs).toBeGreaterThanOrEqual(0)
+    expect(log()).toMatch(/attempt 1 of 3[\s\S]*run 1[\s\S]*attempt 2 of 3[\s\S]*run 2/)
+    const saved = JSON.parse(readFileSync(join(root, ".junto", "tasks", taskId, "verdicts", "g.json"), "utf-8"))
+    expect(saved.flaky).toBe(true)
+    expect(saved.attempts).toHaveLength(2)
+  })
+
+  it("fails a gate that fails every attempt and records all of them", async () => {
+    const v = await runSpec({ argv: counting(99), retries: 2 })
+    expect(runs()).toBe(3)
+    expect(v.state).toBe("fail")
+    expect(v.exitCode).toBe(7)
+    expect(v.flaky).toBeUndefined()
+    expect(v.attempts?.map(a => a.exitCode)).toEqual([7, 7, 7])
+    expect(log()).toMatch(/attempt 3 of 3[\s\S]*run 3/)
+  })
+
+  it("runs a gate that passes once and does not mark it flaky", async () => {
+    const v = await runSpec({ argv: counting(1), retries: 2 })
+    expect(runs()).toBe(1)
+    expect(v.state).toBe("pass")
+    expect(v.flaky).toBeUndefined()
+    expect(v.attempts?.map(a => a.exitCode)).toEqual([0])
+  })
+
+  it("never retries a gate without retries and keeps today's evidence", async () => {
+    const v = await runSpec({ argv: counting(2) })
+    expect(runs()).toBe(1)
+    expect(v.state).toBe("fail")
+    expect(v.exitCode).toBe(7)
+    expect(v).not.toHaveProperty("flaky")
+    expect(v).not.toHaveProperty("attempts")
+    expect(log()).toBe("run 1\n")
+  })
+
+  it("does not retry with retries: 0", async () => {
+    const v = await runSpec({ argv: counting(2), retries: 0 })
+    expect(runs()).toBe(1)
+    expect(v.state).toBe("fail")
+    expect(v).not.toHaveProperty("attempts")
+  })
+
+  it("does not retry a gate that could not run", async () => {
+    const v = await runSpec({ argv: ["junto-command-does-not-exist-abc123"], retries: 2 })
+    expect(v.state).toBe("skipped")
+    expect(v.attempts).toBeUndefined()
+  })
+})

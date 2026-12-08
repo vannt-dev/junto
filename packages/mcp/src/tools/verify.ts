@@ -1,5 +1,5 @@
 import {
-  captureReviewFingerprint, captureSourceFingerprint, captureVerifyBase, CliReviewProvider, OpenCodeReviewProvider, ScopedReviewProvider, readActiveId, readConfig, readTask, resolveReviewScopes, runGate, runReviewGate, updateTask,
+  captureReviewFingerprint, captureSourceFingerprint, captureVerifyBase, CliReviewProvider, OpenCodeReviewProvider, ScopedReviewProvider, readActiveId, readConfig, readTask, resolveReviewScopes, retryNote, runGate, runReviewGate, updateTask,
   writeReviewBackground,
 } from "@junto/core"
 import type { Config, GateSpec, Task, VerdictFile } from "@junto/core"
@@ -9,7 +9,9 @@ import { persistTaskPolicy, resolveTaskPolicy } from "./policy.js"
 const FAIL_STREAK_HINT_AT = 3
 
 function render(v: VerdictFile, streak: number, cwd: string | undefined): string {
-  const head = `## ${v.gate} - ${v.state} (${v.durationMs}ms${cwd === undefined ? "" : `, cwd: ${cwd}`})`
+  const retry = retryNote(v)
+  const head = `## ${v.gate} - ${v.state}${retry === null ? "" : `, ${retry}`} `
+    + `(${v.durationMs}ms${cwd === undefined ? "" : `, cwd: ${cwd}`})`
 
   if (v.state === "pass") {
     // Successful output is intentionally terse.

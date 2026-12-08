@@ -252,3 +252,24 @@ describe("gate cwd and env", () => {
     expect(() => parseConfig(gate({ env: { A: "b" } }, "review"))).toThrow(/gates\.web\.env: .*command gate/)
   })
 })
+
+describe("gate retries", () => {
+  const gate = (extra: Record<string, unknown>, type?: "review") => ({
+    schemaVersion: 1,
+    gates: { web: { ...(type ? { type, provider: "cli" } : { argv: ["npm", "test"] }), required: true, ...extra } },
+  })
+
+  it("accepts retries on a command gate and leaves gates without it unchanged", () => {
+    expect(parseConfig(gate({ retries: 2 })).gates.web?.retries).toBe(2)
+    expect(parseConfig(gate({ retries: 0 })).gates.web?.retries).toBe(0)
+    expect(parseConfig(gate({})).gates.web).toEqual({ argv: ["npm", "test"], required: true })
+  })
+
+  it.each([-1, 1.5, 6, "2"])("rejects retries %j", (retries) => {
+    expect(() => parseConfig(gate({ retries }))).toThrow(/gates\.web\.retries/)
+  })
+
+  it("rejects retries on a review gate", () => {
+    expect(() => parseConfig(gate({ retries: 1 }, "review"))).toThrow(/gates\.web\.retries: .*command gate/)
+  })
+})
