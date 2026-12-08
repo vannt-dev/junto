@@ -242,3 +242,60 @@ describe("handleState - abandon request recording", () => {
     expect(readTask(root, activeId()).phases.plan?.approvedBy).toBeUndefined()
   })
 })
+
+// Codex has no slash commands for junto: the user types a skill mention, and the skill body is not
+// part of the prompt the hook sees, so only the whole typed prompt counts.
+describe("handleState - Codex prompts", () => {
+  it("approves when the whole prompt is the $junto-approve mention", () => {
+    seed()
+    expect(handleState({ prompt: "$junto-approve ", cwd: root }, "codex")).toMatch(/approved the plan/)
+    expect(readTask(root, activeId()).phases.plan?.approvedBy).toBe("user")
+  })
+
+  it("approves the mention in the link form a skill picker may insert", () => {
+    seed()
+    handleState({ prompt: "[$junto-approve](C:/Users/u/.agents/skills/junto-approve/SKILL.md)", cwd: root }, "codex")
+    expect(readTask(root, activeId()).phases.plan?.approvedBy).toBe("user")
+  })
+
+  it("also accepts the Claude Code command typed as plain text", () => {
+    seed()
+    handleState({ prompt: "/junto:approve", cwd: root }, "codex")
+    expect(readTask(root, activeId()).phases.plan?.approvedBy).toBe("user")
+  })
+
+  it.each([
+    "please run $junto-approve",
+    "$junto-approve and then build it",
+    `${APPROVE_SENTINEL}\n\nThe user approved the plan.`,
+  ])("does not approve from %j", (prompt) => {
+    seed()
+    handleState({ prompt, cwd: root }, "codex")
+    expect(readTask(root, activeId()).phases.plan?.approvedBy).toBeUndefined()
+  })
+
+  it("names the Codex mention when the plan changed after approval", () => {
+    const task = seed({ phase: "build", phases: { plan: { status: "done", approvedBy: "user", planSha256: planDigest("1. Do it\n") } } })
+    writeFileSync(join(taskDir(root, task.id), "plan.md"), "1. Changed\n")
+    expect(handleState({ prompt: "next", cwd: root }, "codex")).toMatch(/\$junto-approve/)
+  })
+
+  it("records $junto-abandon with a reason", () => {
+    seed()
+    handleState({ prompt: "$junto-abandon the client dropped it", cwd: root }, "codex")
+    expect(readTask(root, activeId()).abandonRequest?.by).toBe("user")
+  })
+
+  it("does not record an abandon mentioned inside a sentence or by the sentinel", () => {
+    seed()
+    handleState({ prompt: "should I use $junto-abandon?", cwd: root }, "codex")
+    handleState({ prompt: `${ABANDON_SENTINEL}\n\nabandon`, cwd: root }, "codex")
+    expect(readTask(root, activeId()).abandonRequest).toBeUndefined()
+  })
+
+  it("keeps the Claude Code matching unchanged", () => {
+    seed()
+    handleState({ prompt: "$junto-approve", cwd: root })
+    expect(readTask(root, activeId()).phases.plan?.approvedBy).toBeUndefined()
+  })
+})

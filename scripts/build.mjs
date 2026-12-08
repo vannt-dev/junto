@@ -11,6 +11,7 @@ const shared = {
 
 mkdirSync("plugin/hooks", { recursive: true })
 mkdirSync("plugin/mcp", { recursive: true })
+mkdirSync("plugin/codex", { recursive: true })
 
 for (const name of ["state", "guard", "session", "handoff", "stop"]) {
   await build({ ...shared, entryPoints: [`src-hooks/${name}.ts`], outfile: `plugin/hooks/${name}.js` })
@@ -19,4 +20,7 @@ for (const name of ["state", "guard", "session", "handoff", "stop"]) {
 // A dedicated entry always starts the server without fragile import.meta.url matching.
 await build({ ...shared, entryPoints: ["packages/mcp/src/main.ts"], outfile: "plugin/mcp/server.js" })
 
-console.log("build complete: 5 hooks + 1 MCP server")
+// The Codex installer, run by the user with `node plugin/codex/install.js`.
+await build({ ...shared, entryPoints: ["src-codex/install.ts"], outfile: "plugin/codex/install.js" })
+
+console.log("build complete: 5 hooks + 1 MCP server + 1 Codex installer")

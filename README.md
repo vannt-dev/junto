@@ -69,6 +69,24 @@ Claude Code and confirm the version with `claude plugin details junto@junto`. Si
 gate verdicts in a Git repository root are bound to source contents; when upgrading from 0.5.x or
 earlier, rerun required gates before finishing a task. See [release notes](CHANGELOG.md).
 
+## Codex
+
+junto also runs in OpenAI's Codex CLI. An installer in the checkout adds the MCP server to Codex's
+`config.toml`, the hooks to `hooks.json`, and the commands as skills (`$junto-start`,
+`$junto-approve`, ...). It can also add a workflow block to `AGENTS.md`:
+
+```bash
+git clone https://github.com/vannt-dev/junto && cd junto
+node plugin/codex/install.js --dry-run            # what it would change; writes nothing
+node plugin/codex/install.js --agents-md project  # --agents-md is optional
+```
+
+Then open `/hooks` in Codex and trust junto's hooks. Plan approval and abandon stay user-only: the
+hook records them only when your whole message is `$junto-approve` or `$junto-abandon <reason>`, and
+without a trusted hook nothing can be approved. `node plugin/codex/install.js uninstall` takes it all
+out again. The subagent hand-off hook has no Codex equivalent. See [docs/codex.md](docs/codex.md) for
+what each file gets, the limits of user-only actions on Codex, and troubleshooting.
+
 ## Quick start
 
 Run the first command inside a Git repository:

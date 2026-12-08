@@ -4175,12 +4175,12 @@ var gateSpecSchema = external_exports.object({
    */
   retries: external_exports.number().int().min(0).max(MAX_GATE_RETRIES).optional()
 }).superRefine((spec, ctx) => {
-  const command = (spec.type ?? "command") === "command";
-  if (command && spec.argv === void 0) {
+  const command2 = (spec.type ?? "command") === "command";
+  if (command2 && spec.argv === void 0) {
     ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message: "A command gate requires argv", path: ["argv"] });
   }
   for (const field of ["cwd", "env", "retries"]) {
-    if (!command && spec[field] !== void 0) {
+    if (!command2 && spec[field] !== void 0) {
       ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message: `${field} is only supported on a command gate`, path: [field] });
     }
   }
@@ -4452,26 +4452,33 @@ function contextOutput(text) {
 // src-hooks/state.ts
 var APPROVE_SENTINEL = "JUNTO-APPROVE-SENTINEL-7f3a9c";
 var RAW_APPROVE = /^\s*\/junto:approve\s*$/;
-function isApproval(prompt) {
+var CODEX_APPROVE = /^\s*(?:\$junto-approve|\[\$junto-approve\]\([^)\n]*\)|\/junto:approve)\s*$/;
+function isApproval(prompt, host) {
+  if (host === "codex") return CODEX_APPROVE.test(prompt);
   return RAW_APPROVE.test(prompt) || prompt.includes(APPROVE_SENTINEL);
 }
 var ABANDON_SENTINEL = "JUNTO-ABANDON-SENTINEL-c41e8b";
 var RAW_ABANDON = /^\s*\/junto:abandon(?:\s[\s\S]*)?$/;
-function isAbandon(prompt) {
+var CODEX_ABANDON = /^\s*(?:\$junto-abandon|\[\$junto-abandon\]\([^)\n]*\)|\/junto:abandon)(?:\s[\s\S]*)?$/;
+function isAbandon(prompt, host) {
+  if (host === "codex") return CODEX_ABANDON.test(prompt);
   return RAW_ABANDON.test(prompt) || prompt.includes(ABANDON_SENTINEL);
 }
-var PLAN_LINE = {
-  none: "",
-  approved: "Plan approved.",
-  changed: "Plan changed after approval; the user must type /junto:approve again."
-};
-function renderStateBlock(task, approval = planApproval(task, null)) {
+function command(host, name) {
+  return host === "codex" ? `$junto-${name}` : `/junto:${name}`;
+}
+function planLine(approval, host) {
+  if (approval === "approved") return "Plan approved.";
+  if (approval === "changed") return `Plan changed after approval; the user must type ${command(host, "approve")} again.`;
+  return "";
+}
+function renderStateBlock(task, approval = planApproval(task, null), host = "claude") {
   const gates = Object.entries(task.gates).map(([name, gate]) => {
     if (gate.verdict === null) return `${name}(not-run)`;
     if (gate.stale) return `${name}(stale)`;
     return `${name}(ok)`;
   }).join(" ");
-  const plan = PLAN_LINE[approval];
+  const plan = planLine(approval, host);
   const step = task.phases[task.phase]?.step;
   const of = task.phases[task.phase]?.of;
   const progress = step !== void 0 && of !== void 0 ? ` Step ${step}/${of}.` : "";
@@ -4482,7 +4489,7 @@ ${plan}${progress}
 Gates: ${gates || "not configured"}
 </junto>`;
 }
-function handleState(input) {
+function handleState(input, host = "claude") {
   const root = findProjectRoot(input.cwd ?? process.cwd());
   if (root === null) return "";
   const id = readActiveId(root);
@@ -4493,7 +4500,7 @@ function handleState(input) {
   } catch {
     return "";
   }
-  if (isAbandon(input.prompt ?? "")) {
+  if (isAbandon(input.prompt ?? "", host)) {
     const at = (/* @__PURE__ */ new Date()).toISOString();
     updateTask(root, id, (current) => {
       current.abandonRequest = { by: "user", at };
@@ -4504,7 +4511,7 @@ function handleState(input) {
   }
   const digest = readPlanDigest(root, id);
   const approval = planApproval(task, digest);
-  if (isApproval(input.prompt ?? "")) {
+  if (isApproval(input.prompt ?? "", host)) {
     const changed = approval === "changed";
     const checkpoint = (task.ruleApprovalRequired || sizeRaisedPastPlan(task) || changed) && task.phase !== "done";
     if (task.phase !== "plan" && !checkpoint) {
@@ -4512,7 +4519,7 @@ function handleState(input) {
     }
     if (digest === null) {
       const cause = task.ruleApprovalRequired ? "A matched rule" : sizeRaisedPastPlan(task) ? "The raised task size" : "Approval";
-      return contextOutput(`${cause} requires a plan. Write plan.md before requesting /junto:approve.`);
+      return contextOutput(`${cause} requires a plan. Write plan.md before requesting ${command(host, "approve")}.`);
     }
     updateTask(root, id, (current) => {
       if (current.phase !== task.phase) throw new Error("The task changed phase while approval was being recorded.");
@@ -4523,10 +4530,11 @@ function handleState(input) {
       `The user approved the ${changed ? "changed plan" : "plan"} for task "${id}". ` + (task.phase === "plan" ? `Call junto__advance with to="${task.size === "deep" ? "panel" : "build"}" to enter the next phase.` : "The human approval checkpoint is satisfied. Continue the current phase.")
     );
   }
-  return contextOutput(renderStateBlock(task, approval));
+  return contextOutput(renderStateBlock(task, approval, host));
 }
 if (process.argv[1]?.replace(/\\/g, "/").endsWith("/state.js")) {
-  await runHook((input) => handleState(input));
+  const host = process.argv.includes("--codex") ? "codex" : "claude";
+  await runHook((input) => handleState(input, host));
 }
 export {
   ABANDON_SENTINEL,

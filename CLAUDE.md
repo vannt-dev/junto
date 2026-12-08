@@ -30,7 +30,10 @@ corepack pnpm --filter @junto/core add <package>
 ## Invariants
 
 - **R1 - Project-only writes.** Runtime code may only create or modify files inside `<project>/.junto/`.
-  Never touch `~/.claude`, user settings, or the project's root `.gitignore`.
+  Never touch `~/.claude`, user settings, or the project's root `.gitignore`. The one exception is the
+  Codex installer (`src-codex/`, `plugin/codex/install.js`): the user runs it by hand, and it writes
+  Codex's `config.toml`, `hooks.json`, `~/.agents/skills` and, on request, `AGENTS.md`. Keep it out
+  of the MCP server and hook bundles.
 - **R2 - No runtime downloads.** No downloaded binaries, `chmod`, CDN bootstrap, or startup-time `npx`.
 - **R3 - Never persist secrets.** Configuration stores environment variable names, never API key values.
 - **R5 - Deterministic gates, advisory panels.** Command exit codes and explicit severity policy over validated review findings may block a phase transition. Advisory consult/panel opinions cannot satisfy or block gates. Missing, incomplete or broken required reviews never pass.

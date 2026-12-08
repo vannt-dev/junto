@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { readTask, setActiveId, taskDir, writeTask, type Task } from "@junto/core"
-import { handleGuard, isProtected } from "../../src-hooks/guard.js"
+import { handleGuard, isProtected, patchFiles } from "../../src-hooks/guard.js"
 
 let root: string
 
@@ -120,5 +120,47 @@ describe("PostToolUse", () => {
   it("returns nothing when there is no active task", () => {
     setActiveId(root, null)
     expect(post(join(root, "src", "app.ts"))).toBe("")
+  })
+})
+
+// Codex edits files with apply_patch: the patch text names each file in a header line.
+describe("Codex apply_patch", () => {
+  const patch = (...headers: string[]) => ["*** Begin Patch", ...headers.flatMap(h => [h, "+x"]), "*** End Patch"].join("\n")
+  const codex = (event: "PreToolUse" | "PostToolUse", command: string) => handleGuard({
+    hook_event_name: event, cwd: root, tool_name: "apply_patch", tool_input: { command },
+  })
+
+  it("lists the files a patch adds, updates, deletes and moves to", () => {
+    expect(patchFiles(patch(
+      "*** Add File: src/a.ts",
+      "*** Update File: src/b.ts",
+      "*** Move to: src/c.ts",
+      "*** Delete File: src/d.ts",
+    ))).toEqual(["src/a.ts", "src/b.ts", "src/c.ts", "src/d.ts"])
+  })
+
+  it("denies a patch that writes an evidence file", () => {
+    const output = JSON.parse(codex("PreToolUse", patch("*** Update File: src/a.ts", "*** Update File: .junto/tasks/t/task.json")))
+    expect(output.hookSpecificOutput.permissionDecision).toBe("deny")
+    expect(output.hookSpecificOutput.permissionDecisionReason).toMatch(/task\.json/)
+  })
+
+  it("denies a patch that moves a file onto an evidence file", () => {
+    const output = JSON.parse(codex("PreToolUse", patch("*** Update File: src/a.ts", "*** Move to: .junto/active")))
+    expect(output.hookSpecificOutput.permissionDecision).toBe("deny")
+  })
+
+  it("allows a patch of ordinary source files", () => {
+    expect(codex("PreToolUse", patch("*** Update File: src/a.ts"))).toBe("")
+  })
+
+  it("marks gates stale after a patch of a source file", () => {
+    codex("PostToolUse", patch("*** Update File: README.md", "*** Update File: src/a.ts"))
+    expect(readTask(root, "t").gates.tests?.stale).toBe(true)
+  })
+
+  it("leaves gates fresh after a patch of Markdown only", () => {
+    codex("PostToolUse", patch("*** Update File: README.md"))
+    expect(readTask(root, "t").gates.tests?.stale).toBe(false)
   })
 })
