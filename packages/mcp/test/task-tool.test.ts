@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { readActiveId, readTask, writeTask } from "@junto/core"
 import { newTaskId, taskTool } from "../src/tools/task.js"
+import { verifyTool } from "../src/tools/verify.js"
 
 let root: string
 const ctx = () => ({ root, runner: "test@0" })
@@ -160,6 +161,23 @@ describe("action: finish", () => {
     const summary = readFileSync(join(root, ".junto", "archive", id, "summary.md"), "utf-8")
     expect(summary).toMatch(/^- tests: not run \(required\)$/m)
     expect(summary).toMatch(/^- web: not run \(cwd: packages\/web\)$/m)
+  })
+
+  it("marks a flaky gate in summary.md", async () => {
+    writeFileSync(join(root, ".junto", "config.json"), JSON.stringify({ schemaVersion: 1, gates: {
+      tests: {
+        argv: ["node", "-e", "const fs=require('fs');const n=fs.existsSync('runs')?2:1;"
+          + "fs.writeFileSync('runs','1');process.exit(n===1?5:0)"],
+        required: true,
+        retries: 1,
+      },
+    } }))
+    await taskTool(ctx(), { action: "start", title: "X", size: "small" })
+    await verifyTool(ctx(), {})
+    const id = markActiveDone()
+    await taskTool(ctx(), { action: "finish" })
+    const summary = readFileSync(join(root, ".junto", "archive", id, "summary.md"), "utf-8")
+    expect(summary).toMatch(/^- tests: run \(required\) \[FLAKY: passed on attempt 2 \(exit 5, 0\)\]$/m)
   })
 
   it("records the plan's manual checks and names the ones not done", async () => {

@@ -9,6 +9,8 @@ export interface BoardGate {
   state: string
   /** The configured directory, relative to the project root; absent when the gate runs at the root. */
   cwd?: string
+  /** Set when the last run retried: a flaky pass or a failure on every attempt. */
+  retry?: string
 }
 
 export interface BoardTask {
@@ -60,6 +62,7 @@ function renderTask(task: BoardTask): string {
   const gates = task.gates.length === 0 ? "<p class=\"muted\">No gates.</p>" : `<ul>${task.gates.map(gate =>
     `<li><code>${escapeHtml(gate.name)}</code> <span class="muted">${gate.required ? "required" : "optional"}</span> `
     + `<span class="${gateClass(gate.state)}">${escapeHtml(gate.state)}</span>`
+    + `${gate.retry === undefined ? "" : ` <span class="tag">${escapeHtml(gate.retry)}</span>`}`
     + `${gate.cwd === undefined ? "" : ` <span class="muted">cwd <code>${escapeHtml(gate.cwd)}</code></span>`}</li>`).join("")}</ul>`
   return `<p><strong>${escapeHtml(task.title)}</strong><br><code class="muted">${escapeHtml(task.id)}</code></p>`
     + `<dl><dt>Size</dt><dd>${escapeHtml(task.size)}</dd><dt>Phase</dt><dd>${escapeHtml(task.phase)}</dd>`

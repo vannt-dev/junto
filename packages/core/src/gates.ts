@@ -4,7 +4,7 @@ import { execa } from "execa"
 import { resolveExecutable } from "./exec.js"
 import { taskDir } from "./paths.js"
 import {
-  gateCwdProblem, gateStateSchema, SCHEMA_VERSION, type GateSpec, type GateState, type Task, type VerdictFile,
+  gateCwdProblem, gateStateSchema, SCHEMA_VERSION, type GateAttempt, type GateSpec, type GateState, type Task, type VerdictFile,
 } from "./schema.js"
 
 export const OUTPUT_TAIL_BYTES = 8192
@@ -185,19 +185,39 @@ export async function runGate(opts: RunGateOptions): Promise<VerdictFile> {
   const env = expanded === undefined || typeof expanded === "string" ? undefined : gateEnv(process.env, expanded)
 
   // The schema requires argv.length >= 1 for command gates, but TypeScript cannot infer that refinement.
-  const outcome = cwdProblem !== undefined
+  const refusal = cwdProblem !== undefined
     ? refuseOutcome(name, cwdProblem)
     : typeof expanded === "string"
       ? refuseOutcome(name, expanded)
       : cmd === undefined
         ? skipOutcome(name, "empty argv")
         : resolveExecutable(cmd, cwd, env)
-          ? await spawnOutcome(cmd, args, cwd, name, spec.timeoutMs ?? DEFAULT_TIMEOUT_MS, env)
+          ? null
           : skipOutcome(name, `command "${cmd}" does not exist or is not executable`)
+
+  // Only a real failure is retried: a gate that could not start will not start on a second try.
+  const retries = spec.retries ?? 0
+  const attempts: GateAttempt[] = []
+  const outputs: string[] = []
+  let outcome = refusal ?? skipOutcome(name, "empty argv")
+  if (refusal === null && cmd !== undefined) {
+    do {
+      const attemptStart = Date.now()
+      outcome = await spawnOutcome(cmd, args, cwd, name, spec.timeoutMs ?? DEFAULT_TIMEOUT_MS, env)
+      attempts.push({ state: outcome.state, exitCode: outcome.exitCode, durationMs: Date.now() - attemptStart })
+      outputs.push(outcome.output)
+    } while (outcome.state === "fail" && attempts.length <= retries)
+  }
+  // A single run keeps today's log byte for byte; several runs keep every run's output.
+  const output = attempts.length > 1
+    ? attempts.map((a, i) => `--- attempt ${i + 1} of ${retries + 1}: ${a.state}, exit ${a.exitCode ?? "none"}, `
+      + `${a.durationMs}ms ---\n${outputs[i] ?? ""}`).join("\n")
+    : outcome.output
+  const flaky = outcome.state === "pass" && attempts.some(a => a.state === "fail")
 
   const dir = join(taskDir(root, taskId), "verdicts")
   mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, `${name}.log`), outcome.output, "utf-8")
+  writeFileSync(join(dir, `${name}.log`), output, "utf-8")
 
   const verdict: VerdictFile = {
     schemaVersion: SCHEMA_VERSION,
@@ -208,17 +228,43 @@ export async function runGate(opts: RunGateOptions): Promise<VerdictFile> {
     state: outcome.state,
     startedAt,
     durationMs: Date.now() - t0,
-    outputTail: tail(outcome.output, OUTPUT_TAIL_BYTES),
-    outputBytes: Buffer.byteLength(outcome.output, "utf-8"),
+    outputTail: tail(output, OUTPUT_TAIL_BYTES),
+    outputBytes: Buffer.byteLength(output, "utf-8"),
     outputFile: `verdicts/${name}.log`,
     runner,
     ...(spec.env ? { envKeys: Object.keys(spec.env).sort() } : {}),
     ...(opts.sourceFingerprint ? { sourceFingerprint: opts.sourceFingerprint } : {}),
     ...(outcome.reason ? { reason: outcome.reason } : {}),
+    ...(retries > 0 && attempts.length > 0 ? { attempts } : {}),
+    ...(flaky ? { flaky: true as const } : {}),
   }
 
   writeFileSync(join(dir, `${name}.json`), `${JSON.stringify(verdict, null, 2)}\n`, "utf-8")
   return verdict
+}
+
+/**
+ * A short note on a gate that retried, so a flaky pass is never shown as a plain pass:
+ * "FLAKY: passed on attempt 2 (exit 7, 0)" or "failed all 3 attempts (exit 7, 7, 7)".
+ */
+export function retryNote(verdict: Pick<VerdictFile, "state" | "attempts" | "flaky">): string | null {
+  const attempts = verdict.attempts ?? []
+  const codes = attempts.map(a => a.exitCode ?? "none").join(", ")
+  if (verdict.flaky === true) return `FLAKY: passed on attempt ${attempts.length} (exit ${codes})`
+  if (verdict.state === "fail" && attempts.length > 1) return `failed all ${attempts.length} attempts (exit ${codes})`
+  return null
+}
+
+/** The retry note of a stored verdict; null when it has none or cannot be read. */
+export function readRetryNote(root: string, taskId: string, verdictFile: string | null): string | null {
+  if (verdictFile === null) return null
+  try {
+    const raw = JSON.parse(readFileSync(join(taskDir(root, taskId), verdictFile), "utf-8")) as Partial<VerdictFile>
+    if (raw.state === undefined || (raw.attempts !== undefined && !Array.isArray(raw.attempts))) return null
+    return retryNote({ state: raw.state, ...(raw.attempts ? { attempts: raw.attempts } : {}), ...(raw.flaky ? { flaky: true } : {}) })
+  } catch {
+    return null
+  }
 }
 
 /** What a hook can learn about a gate's last run without hashing sources: its state and start time. */

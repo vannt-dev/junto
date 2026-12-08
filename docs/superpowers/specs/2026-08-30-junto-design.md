@@ -136,6 +136,14 @@ The verdict records the absolute run directory in `cwd` and the sorted `env` nam
 the values (R3). Both fields are part of the hashed gate spec, so in a Git repository root changing
 them voids earlier command verdicts. Review gates do not accept `cwd` or `env`.
 
+A command gate may set `retries` (0 to 5, default 0) for a known-flaky command. Only a real `fail`,
+including a timeout, is run again; a `skipped` gate is never retried, and a gate without `retries` runs
+once with unchanged evidence. The retry loop lives in the runner, so one verify writes one verdict and
+moves the failure streak at most once. A pass after a failed run is still `pass` (the state enum does
+not change), but the verdict adds `flaky: true` and `attempts` (each run's state, exit code and
+duration), and every surface that shows gate results shows the flaky mark. `retries` is part of the
+hashed gate spec like `cwd` and `env`. Review gates do not accept `retries`.
+
 Any relevant code edit marks existing verdicts stale. `staleIgnore` defaults to Markdown, docs, and `.junto`
 paths. Three consecutive real failures prompt reconsideration of the plan; skipped runs do not affect the streak.
 

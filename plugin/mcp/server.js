@@ -18575,6 +18575,7 @@ function gateCwdProblem(cwd) {
   }
   return null;
 }
+var MAX_GATE_RETRIES = 5;
 var gateSpecSchema = external_exports.object({
   type: external_exports.enum(["command", "review"]).optional(),
   argv: external_exports.array(external_exports.string()).min(1).optional(),
@@ -18585,13 +18586,18 @@ var gateSpecSchema = external_exports.object({
   /** Directory the command runs in, relative to the project root. */
   cwd: external_exports.string().optional(),
   /** Merged over the process environment; values may reference `${VAR}` from it. */
-  env: external_exports.record(external_exports.string(), external_exports.string()).optional()
+  env: external_exports.record(external_exports.string(), external_exports.string()).optional(),
+  /**
+   * Extra runs allowed after a failed run, for a known-flaky command. A later pass still passes
+   * but the verdict is marked flaky. Capped because each retry can take up to timeoutMs.
+   */
+  retries: external_exports.number().int().min(0).max(MAX_GATE_RETRIES).optional()
 }).superRefine((spec, ctx) => {
   const command = (spec.type ?? "command") === "command";
   if (command && spec.argv === void 0) {
     ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message: "A command gate requires argv", path: ["argv"] });
   }
-  for (const field of ["cwd", "env"]) {
+  for (const field of ["cwd", "env", "retries"]) {
     if (!command && spec[field] !== void 0) {
       ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message: `${field} is only supported on a command gate`, path: [field] });
     }
@@ -26931,10 +26937,25 @@ async function runGate(opts) {
   const [cmd, ...args] = argv;
   const expanded = spec.env === void 0 ? void 0 : expandEnv(spec.env, process.env);
   const env = expanded === void 0 || typeof expanded === "string" ? void 0 : gateEnv(process.env, expanded);
-  const outcome = cwdProblem !== void 0 ? refuseOutcome(name, cwdProblem) : typeof expanded === "string" ? refuseOutcome(name, expanded) : cmd === void 0 ? skipOutcome(name, "empty argv") : resolveExecutable(cmd, cwd, env) ? await spawnOutcome(cmd, args, cwd, name, spec.timeoutMs ?? DEFAULT_TIMEOUT_MS2, env) : skipOutcome(name, `command "${cmd}" does not exist or is not executable`);
+  const refusal = cwdProblem !== void 0 ? refuseOutcome(name, cwdProblem) : typeof expanded === "string" ? refuseOutcome(name, expanded) : cmd === void 0 ? skipOutcome(name, "empty argv") : resolveExecutable(cmd, cwd, env) ? null : skipOutcome(name, `command "${cmd}" does not exist or is not executable`);
+  const retries = spec.retries ?? 0;
+  const attempts = [];
+  const outputs = [];
+  let outcome = refusal ?? skipOutcome(name, "empty argv");
+  if (refusal === null && cmd !== void 0) {
+    do {
+      const attemptStart = Date.now();
+      outcome = await spawnOutcome(cmd, args, cwd, name, spec.timeoutMs ?? DEFAULT_TIMEOUT_MS2, env);
+      attempts.push({ state: outcome.state, exitCode: outcome.exitCode, durationMs: Date.now() - attemptStart });
+      outputs.push(outcome.output);
+    } while (outcome.state === "fail" && attempts.length <= retries);
+  }
+  const output = attempts.length > 1 ? attempts.map((a2, i2) => `--- attempt ${i2 + 1} of ${retries + 1}: ${a2.state}, exit ${a2.exitCode ?? "none"}, ${a2.durationMs}ms ---
+${outputs[i2] ?? ""}`).join("\n") : outcome.output;
+  const flaky = outcome.state === "pass" && attempts.some((a2) => a2.state === "fail");
   const dir = join5(taskDir(root, taskId), "verdicts");
   mkdirSync2(dir, { recursive: true });
-  writeFileSync3(join5(dir, `${name}.log`), outcome.output, "utf-8");
+  writeFileSync3(join5(dir, `${name}.log`), output, "utf-8");
   const verdict = {
     schemaVersion: SCHEMA_VERSION,
     gate: name,
@@ -26944,17 +26965,36 @@ async function runGate(opts) {
     state: outcome.state,
     startedAt,
     durationMs: Date.now() - t0,
-    outputTail: tail(outcome.output, OUTPUT_TAIL_BYTES),
-    outputBytes: Buffer.byteLength(outcome.output, "utf-8"),
+    outputTail: tail(output, OUTPUT_TAIL_BYTES),
+    outputBytes: Buffer.byteLength(output, "utf-8"),
     outputFile: `verdicts/${name}.log`,
     runner,
     ...spec.env ? { envKeys: Object.keys(spec.env).sort() } : {},
     ...opts.sourceFingerprint ? { sourceFingerprint: opts.sourceFingerprint } : {},
-    ...outcome.reason ? { reason: outcome.reason } : {}
+    ...outcome.reason ? { reason: outcome.reason } : {},
+    ...retries > 0 && attempts.length > 0 ? { attempts } : {},
+    ...flaky ? { flaky: true } : {}
   };
   writeFileSync3(join5(dir, `${name}.json`), `${JSON.stringify(verdict, null, 2)}
 `, "utf-8");
   return verdict;
+}
+function retryNote(verdict) {
+  const attempts = verdict.attempts ?? [];
+  const codes = attempts.map((a2) => a2.exitCode ?? "none").join(", ");
+  if (verdict.flaky === true) return `FLAKY: passed on attempt ${attempts.length} (exit ${codes})`;
+  if (verdict.state === "fail" && attempts.length > 1) return `failed all ${attempts.length} attempts (exit ${codes})`;
+  return null;
+}
+function readRetryNote(root, taskId, verdictFile) {
+  if (verdictFile === null) return null;
+  try {
+    const raw = JSON.parse(readFileSync5(join5(taskDir(root, taskId), verdictFile), "utf-8"));
+    if (raw.state === void 0 || raw.attempts !== void 0 && !Array.isArray(raw.attempts)) return null;
+    return retryNote({ state: raw.state, ...raw.attempts ? { attempts: raw.attempts } : {}, ...raw.flaky ? { flaky: true } : {} });
+  } catch {
+    return null;
+  }
 }
 
 // packages/core/src/backends/roles.ts
@@ -27503,6 +27543,23 @@ function appendReviewEvent(root, taskId, event) {
   appendFileSync2(join8(dir, "review-events.jsonl"), `${JSON.stringify({ ...event, id: randomUUID2(), timestamp: (/* @__PURE__ */ new Date()).toISOString() })}
 `, "utf-8");
 }
+function retriedGates(verdicts) {
+  if (!existsSync8(verdicts)) return [];
+  const gates = [];
+  for (const file of readdirSync2(verdicts).filter((f) => f.endsWith(".json") && !f.endsWith(".review.json")).sort()) {
+    let verdict;
+    try {
+      verdict = JSON.parse(readFileSync8(join8(verdicts, file), "utf-8"));
+    } catch {
+      continue;
+    }
+    if (verdict.state === void 0 || !Array.isArray(verdict.attempts)) continue;
+    const note = retryNote({ state: verdict.state, attempts: verdict.attempts, ...verdict.flaky ? { flaky: true } : {} });
+    if (note === null) continue;
+    gates.push({ gate: file.slice(0, -".json".length), state: verdict.state, flaky: verdict.flaky === true, note, attempts: verdict.attempts });
+  }
+  return gates;
+}
 function reviewReport(root, taskId) {
   const dir = taskDir(root, taskId);
   const eventsPath = join8(dir, "review-events.jsonl");
@@ -27517,7 +27574,7 @@ function reviewReport(root, taskId) {
       review: JSON.parse(readFileSync8(join8(verdicts, file), "utf-8"))
     };
   }) : [];
-  return { taskId, events, reviews };
+  return { taskId, events, reviews, retriedGates: retriedGates(verdicts) };
 }
 function renderReviewReport(report) {
   const escaped = JSON.stringify(report, null, 2).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch] ?? ch);
@@ -28399,7 +28456,7 @@ function gateClass(state) {
   return state === "not run" ? "muted" : "fail";
 }
 function renderTask(task) {
-  const gates = task.gates.length === 0 ? '<p class="muted">No gates.</p>' : `<ul>${task.gates.map((gate) => `<li><code>${escapeHtml(gate.name)}</code> <span class="muted">${gate.required ? "required" : "optional"}</span> <span class="${gateClass(gate.state)}">${escapeHtml(gate.state)}</span>${gate.cwd === void 0 ? "" : ` <span class="muted">cwd <code>${escapeHtml(gate.cwd)}</code></span>`}</li>`).join("")}</ul>`;
+  const gates = task.gates.length === 0 ? '<p class="muted">No gates.</p>' : `<ul>${task.gates.map((gate) => `<li><code>${escapeHtml(gate.name)}</code> <span class="muted">${gate.required ? "required" : "optional"}</span> <span class="${gateClass(gate.state)}">${escapeHtml(gate.state)}</span>${gate.retry === void 0 ? "" : ` <span class="tag">${escapeHtml(gate.retry)}</span>`}${gate.cwd === void 0 ? "" : ` <span class="muted">cwd <code>${escapeHtml(gate.cwd)}</code></span>`}</li>`).join("")}</ul>`;
   return `<p><strong>${escapeHtml(task.title)}</strong><br><code class="muted">${escapeHtml(task.id)}</code></p><dl><dt>Size</dt><dd>${escapeHtml(task.size)}</dd><dt>Phase</dt><dd>${escapeHtml(task.phase)}</dd><dt>Next</dt><dd>${escapeHtml(task.next)}</dd><dt>Blockers</dt><dd>${escapeHtml(task.blockers)}</dd></dl>` + gates + (task.baseWarning === null ? "" : `<p class="warn">${escapeHtml(task.baseWarning)}</p>`);
 }
 function renderEntry(entry) {
@@ -29181,7 +29238,10 @@ function finish(ctx) {
     );
   }
   mkdirSync11(join18(juntoDir(ctx.root), "archive"), { recursive: true });
-  const gateLines = Object.entries(task.gates).map(([n2, g]) => `- ${n2}: ${g.verdict === null ? "not run" : g.stale ? "stale" : "run"}${g.required ? " (required)" : ""}` + (config2.gates[n2]?.cwd === void 0 ? "" : ` (cwd: ${config2.gates[n2]?.cwd})`)).join("\n");
+  const gateLines = Object.entries(task.gates).map(([n2, g]) => {
+    const retry = g.verdict === null || g.stale ? null : readRetryNote(ctx.root, id, g.verdict);
+    return `- ${n2}: ${g.verdict === null ? "not run" : g.stale ? "stale" : "run"}${g.required ? " (required)" : ""}` + (retry === null ? "" : ` [${retry}]`) + (config2.gates[n2]?.cwd === void 0 ? "" : ` (cwd: ${config2.gates[n2]?.cwd})`);
+  }).join("\n");
   const manual = readManualChecks(from);
   const manualSection = manual.length === 0 ? "" : `
 ## Manual checks
@@ -29230,7 +29290,10 @@ function abandon(ctx, reason) {
     );
   }
   mkdirSync11(join18(juntoDir(ctx.root), "archive"), { recursive: true });
-  const gateLines = Object.entries(task.gates).map(([n2, g]) => `- ${n2}: ${g.verdict === null ? "not run" : g.stale ? "stale" : "run"}${g.required ? " (required)" : ""}`).join("\n");
+  const gateLines = Object.entries(task.gates).map(([n2, g]) => {
+    const retry = g.verdict === null || g.stale ? null : readRetryNote(ctx.root, id, g.verdict);
+    return `- ${n2}: ${g.verdict === null ? "not run" : g.stale ? "stale" : "run"}${g.required ? " (required)" : ""}` + (retry === null ? "" : ` [${retry}]`);
+  }).join("\n");
   const summary = `# Abandoned: ${task.title}
 
 This task was abandoned at the user's request. It was not finished and its gates were not required to pass.
@@ -29366,11 +29429,14 @@ async function summarizeActiveTask(root) {
   }
   const gates = Object.entries(task.gates).map(([name, gate]) => {
     const cwd = config2.gates[name]?.cwd;
+    const state = gateState(gate, transitionContext.verdictStates[name] ?? null);
+    const retry = state === "pass" || state === "fail" ? readRetryNote(root, task.id, gate.verdict) : null;
     return {
       name,
       required: gate.required,
-      state: gateState(gate, transitionContext.verdictStates[name] ?? null),
-      ...cwd === void 0 ? {} : { cwd }
+      state,
+      ...cwd === void 0 ? {} : { cwd },
+      ...retry === null ? {} : { retry }
     };
   });
   const cap = config2.consultBudget?.maxTokensPerTask;
@@ -29437,7 +29503,7 @@ Path: ${entry.path}
   if (entry.error !== void 0) return `${heading}Error: cannot read this worktree's task: ${entry.error}`;
   const { task } = entry;
   if (task === null) return `${heading}No active task.`;
-  const gates = task.gates.map((gate) => `${gate.name} ${gate.state}${gate.required ? "" : " (optional)"}` + (gate.cwd === void 0 ? "" : ` in ${gate.cwd}`)).join(", ");
+  const gates = task.gates.map((gate) => `${gate.name} ${gate.state}${gate.retry === void 0 ? "" : ` [${gate.retry}]`}${gate.required ? "" : " (optional)"}` + (gate.cwd === void 0 ? "" : ` in ${gate.cwd}`)).join(", ");
   return `${heading}Task: ${task.id} \u2014 ${task.title}
 Size: ${task.size}
 Phase: ${task.phase}
@@ -29462,7 +29528,7 @@ async function statusTool(ctx, input = {}) {
   const summary = await summarizeActiveTask(ctx.root);
   if (summary === null) return "No active task. Run /junto:start to create one.";
   const { task } = summary;
-  const gates = summary.gates.map((gate) => `- ${gate.name}: ${gate.required ? "required" : "optional"}, ${gate.state}` + (gate.cwd === void 0 ? "" : ` (cwd: ${gate.cwd})`));
+  const gates = summary.gates.map((gate) => `- ${gate.name}: ${gate.required ? "required" : "optional"}, ${gate.state}` + (gate.retry === void 0 ? "" : ` [${gate.retry}]`) + (gate.cwd === void 0 ? "" : ` (cwd: ${gate.cwd})`));
   return `# Junto status
 
 Task: ${task.id} \u2014 ${task.title}
@@ -29484,7 +29550,8 @@ ${gates.join("\n") || "(none)"}`;
 // packages/mcp/src/tools/verify.ts
 var FAIL_STREAK_HINT_AT = 3;
 function render(v, streak, cwd) {
-  const head = `## ${v.gate} - ${v.state} (${v.durationMs}ms${cwd === void 0 ? "" : `, cwd: ${cwd}`})`;
+  const retry = retryNote(v);
+  const head = `## ${v.gate} - ${v.state}${retry === null ? "" : `, ${retry}`} (${v.durationMs}ms${cwd === void 0 ? "" : `, cwd: ${cwd}`})`;
   if (v.state === "pass") {
     return `${head}
 Passed. Full output: ${v.outputFile}.`;

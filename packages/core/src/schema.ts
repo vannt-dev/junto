@@ -116,6 +116,8 @@ export function gateCwdProblem(cwd: string): string | null {
   return null
 }
 
+export const MAX_GATE_RETRIES = 5
+
 export const gateSpecSchema = z.object({
   type: z.enum(["command", "review"]).optional(),
   argv: z.array(z.string()).min(1).optional(),
@@ -127,12 +129,17 @@ export const gateSpecSchema = z.object({
   cwd: z.string().optional(),
   /** Merged over the process environment; values may reference `${VAR}` from it. */
   env: z.record(z.string(), z.string()).optional(),
+  /**
+   * Extra runs allowed after a failed run, for a known-flaky command. A later pass still passes
+   * but the verdict is marked flaky. Capped because each retry can take up to timeoutMs.
+   */
+  retries: z.number().int().min(0).max(MAX_GATE_RETRIES).optional(),
 }).superRefine((spec, ctx) => {
   const command = (spec.type ?? "command") === "command"
   if (command && spec.argv === undefined) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: "A command gate requires argv", path: ["argv"] })
   }
-  for (const field of ["cwd", "env"] as const) {
+  for (const field of ["cwd", "env", "retries"] as const) {
     if (!command && spec[field] !== undefined) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${field} is only supported on a command gate`, path: [field] })
     }
@@ -248,6 +255,13 @@ export type ConsultBudget = z.infer<typeof consultBudgetSchema>
 export type ConsultContextConfig = z.infer<typeof consultContextConfigSchema>
 export type Config = z.infer<typeof configSchema>
 
+/** One run of a gate that may retry; the verdict lists them in order. */
+export interface GateAttempt {
+  state: GateState
+  exitCode: number | null
+  durationMs: number
+}
+
 export interface VerdictFile {
   schemaVersion: number
   gate: string
@@ -268,6 +282,10 @@ export interface VerdictFile {
   reviewFingerprint?: string
   /** Present on command gates run in a Git repository root; binds the verdict to source contents. */
   sourceFingerprint?: string
+  /** Every run, present only on a gate with `retries` above 0. */
+  attempts?: GateAttempt[]
+  /** True when the gate passed only after a failed run. */
+  flaky?: true
 }
 
 export function parseTask(raw: unknown): Task {

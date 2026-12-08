@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { MockReviewProvider, parseDelegateRules, parseOcrOutput, runReviewGate } from "../src/review.js"
 import { exportReviewReport, renderReviewReport, reviewReport } from "../src/review-report.js"
+import { runGate } from "../src/gates.js"
 import { validReviewFinding } from "../src/finding-contract.js"
 
 const roots: string[] = []
@@ -22,6 +23,20 @@ describe("review completion", () => {
     expect(html).toContain("&lt;script&gt;")
     expect(readFileSync(exportReviewReport(root, "test"), "utf-8")).toBe(html)
     expect(reviewReport(root, "test")).toEqual(report)
+  })
+
+  it("lists command gates that retried, with their flaky mark and attempts", async () => {
+    const root = mkdtempSync(join(tmpdir(), "junto-report-")); roots.push(root)
+    const flaky = ["node", "-e", "const fs=require('fs');const first=!fs.existsSync('runs');"
+      + "fs.writeFileSync('runs','1');process.exit(first?3:0)"]
+    await runGate({ root, taskId: "test", name: "tests", spec: { argv: flaky, required: true, retries: 1 }, runner: "test" })
+    await runGate({ root, taskId: "test", name: "lint", spec: { argv: ["node", "-e", "0"], required: true }, runner: "test" })
+    const report = reviewReport(root, "test")
+    expect(report.retriedGates).toEqual([{
+      gate: "tests", state: "pass", flaky: true, note: "FLAKY: passed on attempt 2 (exit 3, 0)",
+      attempts: [expect.objectContaining({ state: "fail", exitCode: 3 }), expect.objectContaining({ state: "pass", exitCode: 0 })],
+    }])
+    expect(renderReviewReport(report)).toContain("FLAKY: passed on attempt 2")
   })
 
   it("rejects malformed, future and partial delegate rule contracts", () => {
