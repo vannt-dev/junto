@@ -5,7 +5,10 @@ state under `.junto/`, the same gates and the same user-only approval. The Codex
 installer that adds junto to Codex's own files. Nothing is downloaded, and the server and hooks
 run from your junto checkout.
 
-Tested with Codex CLI 0.172.0 on Windows.
+Checked with Codex CLI 0.172.0 on Windows: Codex reads the installed `config.toml` and
+`hooks.json`, and a real Codex session ran the SessionStart and UserPromptSubmit hooks, where
+`$junto-approve` recorded the approval. The guard and stop hooks, the `$` skill picker and the
+`/hooks` trust screen have been tested only outside Codex so far (see the end of this page).
 
 ## What you get
 
@@ -37,8 +40,7 @@ node plugin/codex/install.js --dry-run     # shows each file it would change, wr
 node plugin/codex/install.js               # adds the MCP server, the hooks and the skills
 ```
 
-If you already use the Claude Code plugin, you can run the installer from the plugin's own
-checkout instead of a new clone.
+Keep the checkout where it is: Codex runs the server and the hooks from it.
 
 Then start Codex, open `/hooks` and trust junto's hooks. Codex skips a new or changed hook until
 you trust it. Until then `$junto-approve` and `$junto-abandon` record nothing, so no plan can be
@@ -46,21 +48,24 @@ approved. `codex mcp list` shows the `junto` server.
 
 What the installer changes:
 
-- `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`): a block between `# junto:begin` and
-  `# junto:end` with `[mcp_servers.junto]`. The rest of the file, comments included, stays as it
-  was. If you already added a `junto` server by hand, the installer stops and asks you to remove it.
+- `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`): a `[mcp_servers.junto]` table at the
+  end. The rest of the file, comments included, stays as it was. Codex rewrites this file itself
+  (for example on `codex mcp add`), so the installer finds its table by name. The table is junto's
+  own when it runs junto's `plugin/mcp/server.js`. If a `junto` server runs anything else, the
+  installer stops and asks you to remove it.
 - `$CODEX_HOME/hooks.json`: five hook entries, each command ending in `--codex`. Other tools'
   entries stay. The file is written back as formatted JSON. If your `config.toml` declares hooks
   inline under `[hooks]`, the installer leaves `hooks.json` alone and says so: add the entries to
-  `[hooks]` by hand, or move your hooks to `hooks.json`.
+  `[hooks]` by hand, or move your hooks to `hooks.json`. Codex's own trust records under
+  `[hooks.state]` are not inline hooks and do not stop the installer.
 - `~/.agents/skills/junto-<name>/`: one folder per command, marked as written by the installer.
   A `junto-<name>` folder that the installer did not write is left alone and reported.
 - With `--agents-md project` (the current folder, or `--project <dir>`) or `--agents-md global`
   (`$CODEX_HOME/AGENTS.md`): a block between `<!-- junto:begin` and `<!-- junto:end -->`.
 
-Run it again after `git pull`, or after moving the checkout: it updates its blocks in place and
-changes nothing when everything is current. If `/hooks` then lists junto's hooks as changed, trust
-them again.
+Run it again after `git pull`, or after moving the checkout: it updates its entries in place and
+changes nothing when everything is current. If `/hooks` then lists junto's hooks as new or changed,
+trust them again.
 
 Other options: `--no-hooks` leaves `hooks.json` alone, `--codex-home <dir>` and `--home <dir>`
 choose other folders, and `--help` lists them all.
@@ -72,7 +77,7 @@ node plugin/codex/install.js uninstall --dry-run
 node plugin/codex/install.js uninstall
 ```
 
-This removes the `config.toml` block, junto's `hooks.json` entries, the skill folders the
+This removes the `[mcp_servers.junto]` table, junto's `hooks.json` entries, the skill folders the
 installer wrote, and the AGENTS.md blocks (global, and in `--project` or the current folder). A
 file that is left empty is deleted. Your `.junto/` folders are not touched.
 
@@ -89,17 +94,19 @@ request in `task.json`, and `junto__advance` and `junto__task` refuse to move on
 - A skill's text never reaches the hook, so the model loading `junto-approve` records nothing.
 - It fails closed. Without the hook (left out, not yet trusted, or hooks turned off), nothing can be
   approved or abandoned.
-- `codex exec '$junto-approve'` approves: whoever starts a non-interactive run is the user.
 
-Limits, stated plainly. These are not a security boundary against an agent that sets out to get around
-them:
+Limits, stated plainly. This is a guard against shortcuts, not a security boundary against an agent
+that sets out to get around it:
 
-- An agent with an unrestricted shell can write `.junto/tasks/<id>/task.json` itself. `guard.js`
-  checks `apply_patch` edits only, not shell commands. Claude Code has the same limit with Bash.
-- An agent with an unrestricted shell could run `codex queue --thread <id> --message '$junto-approve'`,
-  which queues a message to the session as if you had typed it. Assume the hook would record it.
-  The AGENTS.md block and the skills tell the model never to do this, but that is an instruction, not
-  a lock.
+- An agent with an unrestricted shell can write `.junto/tasks/<id>/task.json` itself, or pipe a made-up
+  event into `state.js`. `guard.js` checks `apply_patch` edits only, not shell commands. Claude Code
+  has the same limit with Bash.
+- An agent with an unrestricted shell can start its own run with `codex exec '$junto-approve'` in the
+  project; that run's prompt counts as the user's. It could also run
+  `codex queue --thread <id> --message '$junto-approve'`, which queues a message to the session as if
+  you had typed it; assume the hook records it. The AGENTS.md block and the skills tell the model
+  never to do either, but that is an instruction, not a lock.
+- Whether Codex runs UserPromptSubmit for the prompts of its subagents has not been checked.
 - `--dangerously-bypass-hook-trust` runs hooks you have not reviewed. It does not let the model approve
   anything, but it skips the review that tells you which hooks run.
 
@@ -108,9 +115,17 @@ commands, and review `task.json` changes in your diffs.
 
 ## Troubleshooting
 
-- `junto__status` says no `.junto/` was found: junto looks for `.junto/` from the folder Codex starts
-  it in. Start Codex from the project folder (or one inside it).
+- `junto__status` says no `.junto/` was found: junto looks for `.junto/` from the folder its server
+  was started in, which should be the folder you started Codex in (not yet confirmed for every way
+  of running Codex). Start Codex from the project folder; if that does not help, please open an issue.
 - `$junto-approve` changes nothing: open `/hooks` in Codex and check that junto's hooks are trusted
   and enabled, then send `$junto-approve` again as the whole message.
-- A long `junto__verify` times out: raise `tool_timeout_sec` in the `[mcp_servers.junto]` block (the
-  next install puts it back to 1800), or shorten the gates.
+- A long `junto__verify` times out: raise `tool_timeout_sec` in `[mcp_servers.junto]` (a rerun of
+  the installer puts it back to 1800), or shorten the gates.
+
+## Not yet tried in a real Codex session
+
+These parts are covered by tests that run the installed files the way Codex runs them, but not yet
+by a Codex session with a model: the guard hook on a real `apply_patch`, the stop hook, the folder
+Codex starts the MCP server in, the prompt text the `$` skill picker sends, and the `/hooks` trust
+screen.

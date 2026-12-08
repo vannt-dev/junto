@@ -53,10 +53,6 @@ function findBlock(text, markers) {
 function hasBlock(text, markers) {
   return findBlock(text, markers) !== null;
 }
-function withoutBlock(text, markers) {
-  const span = findBlock(text, markers);
-  return span === null ? text : text.slice(0, span.start) + text.slice(span.end);
-}
 function upsertBlock(text, markers, body) {
   const eol = eolOf(text);
   const block = [markers.begin, ...body.replace(/\r?\n$/, "").split(/\r?\n/), markers.end].join(eol) + eol;
@@ -225,34 +221,85 @@ function codexSkills(commandsDir) {
 }
 
 // src-codex/toml.ts
-var TOML_MARKERS = {
-  begin: "# junto:begin - written by junto's Codex installer; rerun it to update, or run it with uninstall",
-  prefix: "# junto:begin",
-  end: "# junto:end"
-};
 function tomlString(value) {
   if (!/['\r\n]/.test(value)) return `'${value}'`;
   return JSON.stringify(value);
 }
 var TOOL_TIMEOUT_SEC = 1800;
-function serverBody(serverPath) {
+var OWN_SERVER = /[\\/]plugin[\\/]+mcp[\\/]+server\.js$/;
+function eolOf2(text) {
+  return text.includes("\r\n") ? "\r\n" : "\n";
+}
+function mcpServerBlock(serverPath, eol = "\n") {
   return [
     "[mcp_servers.junto]",
+    "# Written by junto's Codex installer; rerun it to update, or run it with uninstall.",
     'command = "node"',
     `args = [${tomlString(serverPath)}]`,
-    "# junto__verify runs the project's gate commands; give it longer than the default tool timeout.",
     `tool_timeout_sec = ${TOOL_TIMEOUT_SEC}`
-  ].join("\n");
+  ].join(eol) + eol;
 }
 var JUNTO_KEY = String.raw`(?:junto|"junto"|'junto')`;
-function hasForeignJunto(text) {
+var JUNTO_TABLE = new RegExp(`^mcp_servers\\.${JUNTO_KEY}(?:\\.|$)`);
+function tableName(line) {
+  const header = /^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(?:#.*)?$/.exec(line);
+  return header === null ? null : (header[1] ?? "").replace(/\s*\.\s*/g, ".");
+}
+function findJuntoTable(text) {
+  const lines = text.split(/(?<=\n)/);
+  let offset = 0;
+  let start = -1;
+  let end = -1;
+  for (const line of lines) {
+    const name = tableName(line);
+    if (name !== null) {
+      if (JUNTO_TABLE.test(name)) {
+        if (start < 0) start = offset;
+      } else if (start >= 0) {
+        break;
+      }
+    }
+    offset += line.length;
+    if (start >= 0 && line.trim() !== "" && !line.trim().startsWith("#")) end = offset;
+  }
+  if (start < 0) return null;
+  if (end < start) end = offset;
+  return { start, end, text: text.slice(start, end) };
+}
+function tomlValue(raw) {
+  const literal = /^'([^']*)'/.exec(raw);
+  if (literal !== null) return literal[1] ?? "";
+  const basic = /^("(?:[^"\\]|\\.)*")/.exec(raw);
+  if (basic === null) return null;
+  try {
+    return JSON.parse(basic[1] ?? "");
+  } catch {
+    return null;
+  }
+}
+function readEntry(table) {
+  const command2 = /^\s*command\s*=\s*(.+)$/m.exec(table)?.[1];
+  const args = /^\s*args\s*=\s*\[\s*(.+)$/m.exec(table)?.[1];
+  const timeout = /^\s*tool_timeout_sec\s*=\s*([\d.]+)/m.exec(table)?.[1];
+  return {
+    command: command2 === void 0 ? null : tomlValue(command2.trim()),
+    server: args === void 0 ? null : tomlValue(args.trim()),
+    timeout: timeout === void 0 ? null : Number(timeout)
+  };
+}
+function isOwn(entry) {
+  return entry.server !== null && OWN_SERVER.test(entry.server);
+}
+function sameEntry(entry, serverPath) {
+  return entry.command === "node" && entry.server?.replace(/\\/g, "/") === serverPath.replace(/\\/g, "/") && entry.timeout === TOOL_TIMEOUT_SEC;
+}
+function hasJuntoKey(text) {
   let table = "";
-  for (const raw of withoutBlock(text, TOML_MARKERS).split(/\r?\n/)) {
+  for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
-    const header = /^\[\[?\s*([^\]]+?)\s*\]\]?/.exec(line);
-    if (header !== null) {
-      table = (header[1] ?? "").replace(/\s*\.\s*/g, ".");
-      if (new RegExp(`^mcp_servers\\.${JUNTO_KEY}(?:\\.|$)`).test(table)) return true;
+    const name = tableName(line);
+    if (name !== null) {
+      table = name;
       continue;
     }
     if (table === "" && new RegExp(`^mcp_servers\\s*\\.\\s*${JUNTO_KEY}\\s*[.=]`).test(line)) return true;
@@ -261,18 +308,40 @@ function hasForeignJunto(text) {
   return false;
 }
 function hasInlineHooks(text) {
-  return /^\s*\[\[?\s*hooks\s*[\].]/m.test(withoutBlock(text, TOML_MARKERS));
+  return text.split(/\r?\n/).some((line) => {
+    const name = tableName(line);
+    return name !== null && (name === "hooks" || name.startsWith("hooks.") && !/^hooks\.state(?:\.|$)/.test(name));
+  });
 }
+var FOREIGN = "config.toml already has a junto MCP server that the installer did not write. Remove that [mcp_servers.junto] entry, then run the installer again.";
 function upsertMcpServer(text, serverPath) {
-  if (hasForeignJunto(text)) {
-    throw new Error(
-      "config.toml already has a junto MCP server that the installer did not write. Remove that [mcp_servers.junto] entry, then run the installer again."
-    );
+  const eol = eolOf2(text);
+  const block = mcpServerBlock(serverPath, eol);
+  const span = findJuntoTable(text);
+  if (span === null) {
+    if (hasJuntoKey(text)) throw new Error(FOREIGN);
+    if (text === "") return block;
+    return text + (text.endsWith("\n") ? "" : eol) + eol + block;
   }
-  return upsertBlock(text, TOML_MARKERS, serverBody(serverPath));
+  const entry = readEntry(span.text);
+  if (!isOwn(entry)) throw new Error(FOREIGN);
+  if (sameEntry(entry, serverPath)) return text;
+  return text.slice(0, span.start) + block + text.slice(span.end);
 }
 function removeMcpServer(text) {
-  return hasBlock(text, TOML_MARKERS) ? removeBlock(text, TOML_MARKERS) : text;
+  const span = findJuntoTable(text);
+  if (span === null || !isOwn(readEntry(span.text))) return text;
+  const eol = eolOf2(text);
+  let before = text.slice(0, span.start);
+  let after = text.slice(span.end);
+  if (after.trim() === "") {
+    if (before.endsWith(eol + eol)) before = before.slice(0, -eol.length);
+    after = "";
+  } else {
+    after = after.replace(/^\r?\n/, "");
+  }
+  const result = before + after;
+  return result.trim() === "" ? "" : result;
 }
 
 // src-codex/install.ts

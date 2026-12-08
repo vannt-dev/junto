@@ -1,7 +1,8 @@
 /**
- * A block of lines that junto owns inside a file someone else also edits (config.toml, AGENTS.md).
+ * A block of lines that junto owns inside a Markdown file someone else also edits (AGENTS.md).
  * The block is found by its first line's prefix and its exact last line, so a rerun replaces it in
- * place and an uninstall takes it out, leaving every other line as it was.
+ * place and an uninstall takes it out, leaving every other line as it was. Codex's config.toml is
+ * not handled this way: Codex rewrites that file and drops comments (see toml.ts).
  */
 export interface Markers {
   /** The whole first line; a line that starts with `prefix` marks an existing block. */
@@ -33,11 +34,6 @@ export function hasBlock(text: string, markers: Markers): boolean {
   return findBlock(text, markers) !== null
 }
 
-/** The text without junto's block, for checks that must ignore what junto wrote itself. */
-export function withoutBlock(text: string, markers: Markers): string {
-  const span = findBlock(text, markers)
-  return span === null ? text : text.slice(0, span.start) + text.slice(span.end)
-}
 
 export function upsertBlock(text: string, markers: Markers, body: string): string {
   const eol = eolOf(text)
