@@ -279,6 +279,17 @@ describe("runGate retries", () => {
     expect(v).not.toHaveProperty("attempts")
   })
 
+  it("retries a run that timed out", async () => {
+    const hangFirst = ["node", "-e",
+      "const fs=require('fs');const first=!fs.existsSync('runs');fs.writeFileSync('runs','1');"
+        + "if(first)setTimeout(()=>{},60000)"]
+    const v = await runSpec({ argv: hangFirst, retries: 1, timeoutMs: 1000 })
+    expect(v.state).toBe("pass")
+    expect(v.flaky).toBe(true)
+    expect(v.attempts?.map(a => a.state)).toEqual(["fail", "pass"])
+    expect(v.reason).toBeUndefined()
+  })
+
   it("does not retry a gate that could not run", async () => {
     const v = await runSpec({ argv: ["junto-command-does-not-exist-abc123"], retries: 2 })
     expect(v.state).toBe("skipped")

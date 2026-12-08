@@ -29290,7 +29290,10 @@ function abandon(ctx, reason) {
     );
   }
   mkdirSync11(join18(juntoDir(ctx.root), "archive"), { recursive: true });
-  const gateLines = Object.entries(task.gates).map(([n2, g]) => `- ${n2}: ${g.verdict === null ? "not run" : g.stale ? "stale" : "run"}${g.required ? " (required)" : ""}`).join("\n");
+  const gateLines = Object.entries(task.gates).map(([n2, g]) => {
+    const retry = g.verdict === null || g.stale ? null : readRetryNote(ctx.root, id, g.verdict);
+    return `- ${n2}: ${g.verdict === null ? "not run" : g.stale ? "stale" : "run"}${g.required ? " (required)" : ""}` + (retry === null ? "" : ` [${retry}]`);
+  }).join("\n");
   const summary = `# Abandoned: ${task.title}
 
 This task was abandoned at the user's request. It was not finished and its gates were not required to pass.

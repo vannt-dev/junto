@@ -236,7 +236,11 @@ function abandon(ctx: ToolContext, reason: string): string {
   mkdirSync(join(juntoDir(ctx.root), "archive"), { recursive: true })
 
   const gateLines = Object.entries(task.gates)
-    .map(([n, g]) => `- ${n}: ${g.verdict === null ? "not run" : g.stale ? "stale" : "run"}${g.required ? " (required)" : ""}`)
+    .map(([n, g]) => {
+      const retry = g.verdict === null || g.stale ? null : readRetryNote(ctx.root, id, g.verdict)
+      return `- ${n}: ${g.verdict === null ? "not run" : g.stale ? "stale" : "run"}${g.required ? " (required)" : ""}`
+        + (retry === null ? "" : ` [${retry}]`)
+    })
     .join("\n")
   const summary = `# Abandoned: ${task.title}\n\n`
     + "This task was abandoned at the user's request. It was not finished and its gates were not required to pass.\n\n"

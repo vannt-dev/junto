@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -192,6 +193,9 @@ describe("verifyTool retries", () => {
 
     const status = await statusTool(ctx())
     expect(status).toMatch(/- tests: required, pass \[FLAKY: passed on attempt 2 \(exit 4, 0\)\]/)
+    // The all-worktrees board needs a Git repository; create it after verify so no fingerprint is taken.
+    execFileSync("git", ["init", "-q"], { cwd: root })
+    expect(await statusTool(ctx(), { all: true })).toMatch(/Gates: tests pass \[FLAKY: passed on attempt 2 \(exit 4, 0\)\]/)
   })
 
   it("fails a gate that fails every attempt, lists the attempts and counts one failure", async () => {
