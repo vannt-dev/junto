@@ -9,10 +9,11 @@ const artifacts = [
   "plugin/hooks/handoff.js",
   "plugin/hooks/stop.js",
   "plugin/mcp/server.js",
+  "plugin/codex/install.js",
 ]
 
 describe("artifact build", () => {
-  it("creates all six bundle files", () => {
+  it("creates all seven bundle files", () => {
     for (const artifact of artifacts) expect(existsSync(artifact), `missing ${artifact}`).toBe(true)
   })
 

@@ -5,7 +5,7 @@
 1. Confirm `main` is clean and synchronized with `origin/main`.
 2. Run `corepack pnpm install --frozen-lockfile`.
 3. Run `corepack pnpm typecheck` and `corepack pnpm test`.
-4. Run `corepack pnpm build`, then confirm `git diff --exit-code -- plugin/hooks plugin/mcp`.
+4. Run `corepack pnpm build`, then confirm `git diff --exit-code -- plugin/hooks plugin/mcp plugin/codex`.
 5. Run `claude plugin validate .`.
 6. Confirm plugin, marketplace, core, MCP, runner, and server versions agree.
 

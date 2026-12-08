@@ -1,6 +1,6 @@
 {
   "extends": "./tsconfig.base.json",
-  "include": ["src-hooks", "test"],
+  "include": ["src-hooks", "src-codex", "test"],
   "compilerOptions": {
     "rootDir": ".",
     "outDir": "dist/integration"

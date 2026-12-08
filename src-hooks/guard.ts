@@ -60,20 +60,46 @@ function deny(reason: string): string {
   })
 }
 
-export function handleGuard(input: HookInput): string {
+/** The files a Codex apply_patch names in its `*** Add/Update/Delete File:` and `*** Move to:` lines. */
+export function patchFiles(patch: string): string[] {
+  const files: string[] = []
+  for (const line of patch.split(/\r?\n/)) {
+    const match = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/.exec(line)
+    const file = match?.[1]?.trim()
+    if (file !== undefined && file !== "") files.push(file)
+  }
+  return files
+}
+
+/** Claude Code names one file in `file_path`; Codex's apply_patch names its files in the patch text. */
+function targetFiles(input: HookInput): string[] {
   const filePath = input.tool_input?.file_path
-  if (typeof filePath !== "string" || filePath === "") return ""
+  if (typeof filePath === "string" && filePath !== "") return [filePath]
+  const command = input.tool_input?.command
+  if (input.tool_name === "apply_patch" && typeof command === "string") return patchFiles(command)
+  return []
+}
+
+export function handleGuard(input: HookInput): string {
+  const files = targetFiles(input)
+  if (files.length === 0) return ""
 
   const cwd = input.cwd ?? process.cwd()
   const root = findProjectRoot(cwd)
   if (root === null) return ""
 
-  const absolutePath = isAbsolute(filePath) ? filePath : resolve(cwd, filePath)
-  const rel = relative(realpathSync.native(root), canonicalPath(absolutePath)).replace(/\\/g, "/")
-  if (rel === ".." || rel.startsWith("../")) return ""
+  const realRoot = realpathSync.native(root)
+  const rels = files
+    .map((file) => {
+      const absolutePath = isAbsolute(file) ? file : resolve(cwd, file)
+      return relative(realRoot, canonicalPath(absolutePath)).replace(/\\/g, "/")
+    })
+    .filter(rel => rel !== ".." && !rel.startsWith("../"))
+  if (rels.length === 0) return ""
 
   if (input.hook_event_name === "PreToolUse") {
-    if (!isProtected(rel)) return ""
+    const rel = rels.find(isProtected)
+    if (rel === undefined) return ""
     return deny(
       `junto protects ${rel} as evidence; only MCP tools may write it. `
       + "Use junto__verify to run gates, junto__advance to change phases, junto__task for the "
@@ -87,7 +113,7 @@ export function handleGuard(input: HookInput): string {
   if (id === null) return ""
   try {
     const config = readConfig(root)
-    if (!shouldStale(rel, config.staleIgnore)) return ""
+    if (!rels.some(rel => shouldStale(rel, config.staleIgnore))) return ""
     updateTask(root, id, (task) => {
       let changed = false
       for (const gate of Object.values(task.gates)) {

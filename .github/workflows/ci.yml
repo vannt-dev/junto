@@ -48,5 +48,5 @@ jobs:
       - run: pnpm build
       - name: Verify generated artifacts match source
         run: |
-          git diff --exit-code -- plugin/hooks plugin/mcp \
+          git diff --exit-code -- plugin/hooks plugin/mcp plugin/codex\
             || (echo "::error::Generated plugin artifacts are stale. Run 'pnpm build' and commit the result." && exit 1)
