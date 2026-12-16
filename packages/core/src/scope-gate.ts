@@ -65,16 +65,24 @@ function mentioned(text: string, path: string): boolean {
   return false
 }
 
+const SMALL_TASK_REASON = "small task: no plan to compare"
+
 /**
  * Compare the task's changed files with the files its plan names. A changed file is planned when
  * plan.md or a `file` in context.jsonl names its path; a rename counts by its new path, so its old
- * path is not listed again. Never throws for a missing plan or a Git problem: both are skipped.
+ * path is not listed again. Never throws for a missing plan or a Git problem: both are skipped,
+ * except a small task without a plan, which passes.
  */
 export async function checkScope(root: string, task: Task): Promise<ScopeCheck> {
   const text = planText(taskDir(root, task.id))
   if (text === null) {
+    // Small tasks start in build without a plan by design, so a required scope gate must not
+    // block them. A larger task without a plan is still a gap and stays skipped.
+    if (task.size === "small") {
+      return { state: "pass", planned: [], unplanned: [], ignored: 0, reason: SMALL_TASK_REASON }
+    }
     return { state: "skipped", planned: [], unplanned: [], ignored: 0,
-      reason: "This task has no plan.md (small tasks start without one), so there is no plan to compare the changes with." }
+      reason: "This task has no plan.md, so there is no plan to compare the changes with." }
   }
   let changes: ChangedFile[]
   try {
@@ -149,7 +157,7 @@ export async function runScopeGate(opts: RunScopeGateOptions): Promise<VerdictFi
     + `not checked (lockfiles, .junto): ${check.ignored}\n`
     + (check.unplanned.length > 0
       ? `\nUnplanned files:\n${check.unplanned.map(p => `- ${p}`).join("\n")}\n${REMEDY}\n` : "")
-    + (check.state === "skipped" && reason ? `Reason: ${reason}\n` : "")
+    + (check.state !== "warn" && reason ? `Reason: ${reason}\n` : "")
 
   const dir = join(taskDir(root, task.id), "verdicts")
   mkdirSync(dir, { recursive: true })

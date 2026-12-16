@@ -16,10 +16,10 @@ const write = (rel: string, body = "x\n") => {
 const config = (extra: Record<string, unknown> = {}): Config =>
   parseConfig({ schemaVersion: 1, gates: { scope: { type: "scope", required: false } }, ...extra })
 
-function makeTask(baseCommit: string | null): Task {
+function makeTask(baseCommit: string | null, size: Task["size"] = "standard"): Task {
   const now = new Date().toISOString()
   return {
-    schemaVersion: SCHEMA_VERSION, id: "t1", title: "T", size: "standard", phase: "verify", baseCommit,
+    schemaVersion: SCHEMA_VERSION, id: "t1", title: "T", size, phase: "verify", baseCommit,
     createdAt: now, updatedAt: now, phases: {}, gates: { scope: { required: false, verdict: null, stale: false, failStreak: 0 } },
     decisions: [], consults: [], consultTokensUsed: 0,
   }
@@ -120,6 +120,29 @@ describe("checkScope", () => {
     expect((await checkScope(repo, task)).state).toBe("skipped")
   })
 
+  it("passes a small task without plan.md, with the reason", async () => {
+    write("src/extra.ts")
+    const result = await checkScope(repo, { ...task, size: "small" })
+    expect(result).toMatchObject({ state: "pass", planned: [], unplanned: [], reason: "small task: no plan to compare" })
+  })
+
+  it("passes a small task whose plan.md is empty", async () => {
+    plan("  \n")
+    write("src/extra.ts")
+    expect((await checkScope(repo, { ...task, size: "small" })).state).toBe("pass")
+  })
+
+  it("still compares a small task that has a plan.md", async () => {
+    plan("src/keep.ts\n")
+    write("src/extra.ts")
+    expect((await checkScope(repo, { ...task, size: "small" })).unplanned).toEqual(["src/extra.ts"])
+  })
+
+  it("keeps a deep task without plan.md skipped", async () => {
+    write("src/extra.ts")
+    expect((await checkScope(repo, { ...task, size: "deep" })).state).toBe("skipped")
+  })
+
   it("is skipped with a reason, not a throw, outside a Git repository", async () => {
     const plain = mkdtempSync(join(tmpdir(), "junto-scope-plain-"))
     try {
@@ -212,7 +235,18 @@ describe("runScopeGate", () => {
     expect(verdict.reason).toBeUndefined()
   })
 
-  it("records skipped without a plan, which never satisfies a required gate", async () => {
+  it("passes a required gate on a small task without a plan", async () => {
+    write("src/extra.ts")
+    const small = makeTask(task.baseCommit, "small")
+    const verdict = await runScopeGate({ root: repo, task: small, config: config(), name: "scope", required: true, runner: "test" })
+    expect(verdict.state).toBe("pass")
+    expect(verdict.exitCode).toBe(0)
+    expect(verdict.reason).toBe("small task: no plan to compare")
+    expect(verdict.outputTail).toContain("small task: no plan to compare")
+    expect(verdictFile().state).toBe("pass")
+  })
+
+  it("records skipped for a standard task without a plan, which never satisfies a required gate", async () => {
     write("src/extra.ts")
     const verdict = await runScopeGate({ root: repo, task, config: config(), name: "scope", required: true, runner: "test" })
     expect(verdict.state).toBe("skipped")

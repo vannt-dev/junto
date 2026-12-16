@@ -245,8 +245,8 @@ describe("verifyTool scope gate", () => {
   }
   const writePlan = (text: string) => writeFileSync(join(root, ".junto", "tasks", readActiveId(root) ?? "", "plan.md"), text)
 
-  it("is skipped without a plan and does not stop the other gates", async () => {
-    await taskTool(ctx(), { action: "start", title: "X", size: "small" })
+  it("is skipped for a standard task without a plan and does not stop the other gates", async () => {
+    await taskTool(ctx(), { action: "start", title: "X", size: "standard" })
     writeFileSync(join(root, ".junto", "config.json"), JSON.stringify({ schemaVersion: 1, gates: {
       tests: OK, scope: { type: "scope", required: false },
     } }))
@@ -272,6 +272,17 @@ describe("verifyTool scope gate", () => {
     expect(out).not.toContain("- keep.ts")
     expect(out).toMatch(/warning only/i)
     expect(readTask(root, readActiveId(root) ?? "").gates.scope?.failStreak).toBe(0)
+  })
+
+  it("passes a required gate on a small task without a plan, which allows done", async () => {
+    setupScope(true)
+    await taskTool(ctx(), { action: "start", title: "X", size: "small" })
+    writeFileSync(join(root, "extra.ts"), "x\n")
+    await advanceTool(ctx(), { to: "verify" })
+    const out = await verifyTool(ctx(), {})
+    expect(out).toMatch(/## scope - pass/)
+    expect(out).toContain("small task: no plan to compare")
+    await advanceTool(ctx(), { to: "done" })
   })
 
   it("fails a required gate with unplanned files, which blocks done", async () => {

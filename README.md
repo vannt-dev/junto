@@ -276,9 +276,11 @@ and rules use) with the files the task's `plan.md` and `context.jsonl` name.
   is either named or reverted, which blocks `done`.
 - To accept a file, add `{"file":"src/helper.ts","reason":"..."}` to `context.jsonl`; editing
   `plan.md` instead voids the plan approval. Otherwise revert the change.
-- A task without `plan.md` (small tasks start in build without one), or where Git cannot list the
-  changes, records the gate as `skipped`. A skipped gate never passes, so a required scope gate
-  blocks a small task; keep it non-required unless every task writes a plan.
+- A small task without `plan.md` (small tasks start in build without one) passes the gate with the
+  reason "small task: no plan to compare", so a required scope gate does not block small tasks.
+- A standard or deep task without `plan.md`, or a task where Git cannot list the changes, records
+  the gate as `skipped`. A skipped gate never passes, so a required scope gate blocks such a task
+  until it has a plan.
 - `argv`, `cwd`, `env`, `retries`, `timeoutMs`, `provider` and `failOn` are rejected on a scope gate.
 
 ## Hooks: only in a junto project
