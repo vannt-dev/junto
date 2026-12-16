@@ -28655,7 +28655,7 @@ ${BOARD_FILE}
 }
 
 // packages/mcp/src/version.ts
-var VERSION = "0.15.0";
+var VERSION = "0.16.0";
 
 // packages/mcp/src/context.ts
 var RUNNER = `@junto/mcp@${VERSION}`;
