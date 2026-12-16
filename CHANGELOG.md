@@ -4,6 +4,8 @@ All notable changes to junto are documented in this file. The project follows Se
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-16
+
 ### Fixed
 
 - Scope gate: a small task without `plan.md` now passes the gate with the reason "small task: no plan to compare" instead of recording `skipped`, so a required scope gate no longer blocks every small task. A standard or deep task without `plan.md` is still `skipped`.
