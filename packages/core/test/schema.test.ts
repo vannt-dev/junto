@@ -273,3 +273,26 @@ describe("gate retries", () => {
     expect(() => parseConfig(gate({ retries: 1 }, "review"))).toThrow(/gates\.web\.retries: .*command gate/)
   })
 })
+
+describe("scope gate", () => {
+  const gate = (extra: Record<string, unknown>) => ({
+    schemaVersion: 1,
+    gates: { scope: { type: "scope", required: false, ...extra } },
+  })
+
+  it("accepts a scope gate without argv", () => {
+    expect(parseConfig(gate({})).gates.scope).toEqual({ type: "scope", required: false })
+  })
+
+  it.each([
+    ["argv", ["npm", "test"]],
+    ["provider", "cli"],
+    ["failOn", ["high"]],
+    ["timeoutMs", 1000],
+    ["cwd", "web"],
+    ["env", { A: "b" }],
+    ["retries", 1],
+  ])("rejects %s on a scope gate", (field, value) => {
+    expect(() => parseConfig(gate({ [field]: value }))).toThrow(new RegExp(`gates\\.scope\\.${field}: `))
+  })
+})

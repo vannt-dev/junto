@@ -21,7 +21,7 @@ R100\told/path.ts\tnew/path.ts
       { path: "src/auth/token.ts", status: "added" },
       { path: "src/legacy.ts", status: "deleted" },
       { path: "old/path.ts", status: "deleted" },
-      { path: "new/path.ts", status: "renamed" },
+      { path: "new/path.ts", status: "renamed", from: "old/path.ts" },
     ])
   })
 
@@ -31,7 +31,7 @@ R100\told/path.ts\tnew/path.ts
       .toEqual([
         { path: "src/my file.ts", status: "modified" },
         { path: "old name.ts", status: "deleted" },
-        { path: "new name.ts", status: "renamed" },
+        { path: "new name.ts", status: "renamed", from: "old name.ts" },
       ])
   })
 

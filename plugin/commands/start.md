@@ -24,10 +24,15 @@ stopping to ask a question here would move the start into a turn where they are 
    {
      "schemaVersion": 1,
      "gates": {
-       "tests": { "argv": ["npm", "test"], "required": true, "timeoutMs": 120000 }
+       "tests": { "argv": ["npm", "test"], "required": true, "timeoutMs": 120000 },
+       "scope": { "type": "scope", "required": false }
      }
    }
    ```
+
+   Always add the `scope` gate as shown. It runs no command: it lists changed files that the task's
+   `plan.md` and `context.jsonl` do not name, as a warning that does not fail verify. Set its
+   `required` to `true` only when the user wants unplanned files to block the task.
 
    For a command that must run in a subfolder (one package of a monorepo), set `"cwd": "packages/web"`
    (relative, inside the project) instead of wrapping it in a shell `cd`. Variables go in `"env"`;

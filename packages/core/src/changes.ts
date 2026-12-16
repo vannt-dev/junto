@@ -4,6 +4,8 @@ import { shouldStale } from "./stale.js"
 export interface ChangedFile {
   path: string
   status: "added" | "modified" | "deleted" | "renamed"
+  /** A rename's old path, which is also listed on its own as deleted. */
+  from?: string
 }
 
 export interface ResolveChangesOptions {
@@ -55,7 +57,7 @@ function normalizePath(p: string): string {
 export class ChangedFileResolver {
   constructor(private readonly defaultIgnore: string[] = DEFAULT_IGNORE) {}
 
-  private collect(entries: Array<{ path: string; status: Status }>, ignorePatterns: string[]): ChangedFile[] {
+  private collect(entries: Array<{ path: string; status: Status; from?: string }>, ignorePatterns: string[]): ChangedFile[] {
     const combinedIgnore = [...this.defaultIgnore, ...ignorePatterns]
     const results: ChangedFile[] = []
     const seen = new Set<string>()
@@ -64,7 +66,7 @@ export class ChangedFileResolver {
       if (path === "" || seen.has(path)) continue
       if (!shouldStale(path, combinedIgnore)) continue
       seen.add(path)
-      results.push({ path, status: entry.status })
+      results.push({ path, status: entry.status, ...(entry.from ? { from: normalizePath(entry.from) } : {}) })
     }
     return results
   }
@@ -74,7 +76,7 @@ export class ChangedFileResolver {
    * because tabs, not whitespace, delimit fields. Prefer `parseNameStatusZ` for real git output.
    */
   parseNameStatusOutput(output: string, ignorePatterns: string[] = []): ChangedFile[] {
-    const entries: Array<{ path: string; status: Status }> = []
+    const entries: Array<{ path: string; status: Status; from?: string }> = []
     for (const line of output.split(/\r?\n/)) {
       if (line.trim().length === 0) continue
       const parts = line.includes("\t") ? line.split("\t") : line.trim().split(/\s+/)
@@ -84,10 +86,9 @@ export class ChangedFileResolver {
       const path = paths[paths.length - 1]
       if (statusCode === undefined || path === undefined) continue
       // Moving a file out of a protected directory still changes that directory.
-      if (statusCode.startsWith("R") && paths.length > 1 && paths[0]) {
-        entries.push({ path: paths[0], status: "deleted" })
-      }
-      entries.push({ path, status: parseStatus(statusCode) })
+      const from = statusCode.startsWith("R") && paths.length > 1 && paths[0] ? paths[0] : undefined
+      if (from) entries.push({ path: from, status: "deleted" })
+      entries.push({ path, status: parseStatus(statusCode), ...(from ? { from } : {}) })
     }
     return this.collect(entries, ignorePatterns)
   }
@@ -95,15 +96,16 @@ export class ChangedFileResolver {
   /** Parse `git diff --name-status -z`: NUL separated, with two paths for renames and copies. */
   parseNameStatusZ(output: string, ignorePatterns: string[] = []): ChangedFile[] {
     const tokens = output.split("\0")
-    const entries: Array<{ path: string; status: Status }> = []
+    const entries: Array<{ path: string; status: Status; from?: string }> = []
     for (let i = 0; i < tokens.length;) {
       const code = tokens[i]
       if (code === undefined || code === "") { i += 1; continue }
       const pathCount = /^[RC]/.test(code) ? 2 : 1
       const path = tokens[i + pathCount]
       const oldPath = tokens[i + 1]
-      if (code.startsWith("R") && oldPath) entries.push({ path: oldPath, status: "deleted" })
-      if (path !== undefined && path !== "") entries.push({ path, status: parseStatus(code) })
+      const from = code.startsWith("R") && oldPath ? oldPath : undefined
+      if (from) entries.push({ path: from, status: "deleted" })
+      if (path !== undefined && path !== "") entries.push({ path, status: parseStatus(code), ...(from ? { from } : {}) })
       i += 1 + pathCount
     }
     return this.collect(entries, ignorePatterns)

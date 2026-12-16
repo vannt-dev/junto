@@ -94,8 +94,8 @@ export const taskSchema = z.object({
 export const reviewSeveritySchema = z.enum(["critical", "high", "medium", "low", "info"])
 
 /**
- * A gate is either a command (default) or a review. Both produce the same verdict evidence and
- * only the real result of the command or reviewer can set the state.
+ * A gate is a command (default), a review, or a scope check of the changed files against the plan.
+ * All produce the same verdict evidence and only the real result can set the state.
  */
 export const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 
@@ -119,7 +119,7 @@ export function gateCwdProblem(cwd: string): string | null {
 export const MAX_GATE_RETRIES = 5
 
 export const gateSpecSchema = z.object({
-  type: z.enum(["command", "review"]).optional(),
+  type: z.enum(["command", "review", "scope"]).optional(),
   argv: z.array(z.string()).min(1).optional(),
   provider: z.enum(["open-code-review", "cli"]).optional(),
   failOn: z.array(reviewSeveritySchema).min(1).optional(),
@@ -142,6 +142,13 @@ export const gateSpecSchema = z.object({
   for (const field of ["cwd", "env", "retries"] as const) {
     if (!command && spec[field] !== undefined) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${field} is only supported on a command gate`, path: [field] })
+    }
+  }
+  if (spec.type === "scope") {
+    for (const field of ["argv", "provider", "failOn", "timeoutMs"] as const) {
+      if (spec[field] !== undefined) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${field} is not used by a scope gate`, path: [field] })
+      }
     }
   }
   const cwdProblem = spec.cwd === undefined ? null : gateCwdProblem(spec.cwd)
@@ -286,6 +293,8 @@ export interface VerdictFile {
   attempts?: GateAttempt[]
   /** True when the gate passed only after a failed run. */
   flaky?: true
+  /** Scope gates only: changed files that plan.md and context.jsonl do not name. */
+  unplanned?: string[]
 }
 
 export function parseTask(raw: unknown): Task {
