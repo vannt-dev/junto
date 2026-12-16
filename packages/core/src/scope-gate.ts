@@ -5,14 +5,13 @@ import { outputTail, validGateName } from "./gates.js"
 import { taskDir } from "./paths.js"
 import { resolveTaskChanges } from "./review-scope.js"
 import { SCHEMA_VERSION, type Config, type GateState, type Task, type VerdictFile } from "./schema.js"
-import { shouldStale } from "./stale.js"
 
 export interface ScopeCheck {
   /** `warn`: some changed files are not named by the plan. The gate decides what that means. */
   state: "pass" | "warn" | "skipped"
   planned: string[]
   unplanned: string[]
-  /** Changed files left out of the check: lockfiles and staleIgnore matches. */
+  /** Changed files left out of the check: lockfiles and junto's own files. */
   ignored: number
   reason?: string
 }
@@ -71,7 +70,7 @@ function mentioned(text: string, path: string): boolean {
  * plan.md or a `file` in context.jsonl names its path; a rename counts by its new path, so its old
  * path is not listed again. Never throws for a missing plan or a Git problem: both are skipped.
  */
-export async function checkScope(root: string, task: Task, config: Config): Promise<ScopeCheck> {
+export async function checkScope(root: string, task: Task): Promise<ScopeCheck> {
   const text = planText(taskDir(root, task.id))
   if (text === null) {
     return { state: "skipped", planned: [], unplanned: [], ignored: 0,
@@ -91,7 +90,7 @@ export async function checkScope(root: string, task: Task, config: Config): Prom
   let ignored = 0
   for (const change of changes) {
     if (change.status === "deleted" && renamedTo.has(change.path)) continue
-    if (change.path.startsWith(".junto/") || lockfile(change.path) || !shouldStale(change.path, config.staleIgnore)) {
+    if (change.path.startsWith(".junto/") || lockfile(change.path)) {
       ignored += 1
       continue
     }
@@ -127,7 +126,7 @@ export async function runScopeGate(opts: RunScopeGateOptions): Promise<VerdictFi
   }
   const startedAt = new Date().toISOString()
   const t0 = Date.now()
-  const check = await checkScope(root, task, opts.config)
+  const check = await checkScope(root, task)
 
   let state: GateState
   let reason = check.reason
@@ -147,7 +146,7 @@ export async function runScopeGate(opts: RunScopeGateOptions): Promise<VerdictFi
 
   const output = `Scope check: ${check.state.toUpperCase()}\n`
     + `Planned: ${check.planned.length}, unplanned: ${check.unplanned.length}, `
-    + `not checked (lockfiles, staleIgnore): ${check.ignored}\n`
+    + `not checked (lockfiles, .junto): ${check.ignored}\n`
     + (check.unplanned.length > 0
       ? `\nUnplanned files:\n${check.unplanned.map(p => `- ${p}`).join("\n")}\n${REMEDY}\n` : "")
     + (check.state === "skipped" && reason ? `Reason: ${reason}\n` : "")

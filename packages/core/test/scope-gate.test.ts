@@ -49,7 +49,7 @@ describe("checkScope", () => {
     plan("1. Edit `src/keep.ts`.\n")
     write("src/keep.ts", "changed\n")
     write("src/extra.ts")
-    const result = await checkScope(repo, task, config())
+    const result = await checkScope(repo, task)
     expect(result.state).toBe("warn")
     expect(result.unplanned).toEqual(["src/extra.ts"])
     expect(result.planned).toEqual(["src/keep.ts"])
@@ -61,7 +61,7 @@ describe("checkScope", () => {
     git("add", ".")
     git("commit", "-q", "-m", "add")
     write("src/keep.ts", "changed\n")
-    const result = await checkScope(repo, task, config())
+    const result = await checkScope(repo, task)
     expect(result).toMatchObject({ state: "pass", unplanned: [] })
     expect(result.planned.sort()).toEqual(["src/added.ts", "src/keep.ts"])
   })
@@ -69,13 +69,13 @@ describe("checkScope", () => {
   it("reads Windows separators in the plan", async () => {
     plan("Edit src\\keep.ts\n")
     write("src/keep.ts", "changed\n")
-    expect((await checkScope(repo, task, config())).state).toBe("pass")
+    expect((await checkScope(repo, task)).state).toBe("pass")
   })
 
   it("does not take a path inside a longer path as a mention", async () => {
     plan("Edit packages/web/src/keep.ts and src/keep.tsx\n")
     write("src/keep.ts", "changed\n")
-    expect((await checkScope(repo, task, config())).unplanned).toEqual(["src/keep.ts"])
+    expect((await checkScope(repo, task)).unplanned).toEqual(["src/keep.ts"])
   })
 
   it("counts a file under a directory the plan names with a trailing slash", async () => {
@@ -83,33 +83,33 @@ describe("checkScope", () => {
     write("test/a.test.ts")
     write("test/deep/b.test.ts")
     write("testing/c.ts")
-    expect((await checkScope(repo, task, config())).unplanned).toEqual(["testing/c.ts"])
+    expect((await checkScope(repo, task)).unplanned).toEqual(["testing/c.ts"])
   })
 
-  it("never counts lockfiles, staleIgnore globs or .junto files as unplanned", async () => {
+  it("never counts lockfiles or .junto files as unplanned", async () => {
     plan("Nothing named here.\n")
     write("pnpm-lock.yaml")
     write("packages/web/package-lock.json")
     write("Cargo.lock")
+    write(".junto/tasks/t1/brief.md", "brief\n")
+    const result = await checkScope(repo, task)
+    expect(result).toMatchObject({ state: "pass", unplanned: [], planned: [] })
+    expect(result.ignored).toBe(3) // .junto/ never reaches the changed-file list
+  })
+
+  it("lists docs and Markdown edits the plan does not name, whatever staleIgnore says", async () => {
+    plan("Nothing named here.\n")
     write("README.md", "docs\n")
     write("docs/guide.txt")
     write("generated/api.ts")
-    write(".junto/tasks/t1/brief.md", "brief\n")
-    const result = await checkScope(repo, task, config({ staleIgnore: ["**/*.md", "docs/**", "generated/**"] }))
-    expect(result).toMatchObject({ state: "pass", unplanned: [], planned: [] })
-    expect(result.ignored).toBe(6)
-  })
-
-  it("uses the default staleIgnore when the config sets none", async () => {
-    plan("Nothing named here.\n")
-    write("CHANGELOG.md", "x\n")
-    write("docs/a.txt")
-    expect((await checkScope(repo, task, config())).state).toBe("pass")
+    const result = await checkScope(repo, task)
+    expect(result).toMatchObject({ state: "warn", unplanned: ["README.md", "docs/guide.txt", "generated/api.ts"] })
+    expect(result.ignored).toBe(0)
   })
 
   it("is skipped, not an error, when the task has no plan.md", async () => {
     write("src/extra.ts")
-    const result = await checkScope(repo, task, config())
+    const result = await checkScope(repo, task)
     expect(result.state).toBe("skipped")
     expect(result.reason).toMatch(/no plan\.md/i)
   })
@@ -117,7 +117,7 @@ describe("checkScope", () => {
   it("is skipped when plan.md is empty", async () => {
     plan("  \n")
     write("src/extra.ts")
-    expect((await checkScope(repo, task, config())).state).toBe("skipped")
+    expect((await checkScope(repo, task)).state).toBe("skipped")
   })
 
   it("is skipped with a reason, not a throw, outside a Git repository", async () => {
@@ -125,7 +125,7 @@ describe("checkScope", () => {
     try {
       mkdirSync(join(taskDir(plain, "t1")), { recursive: true })
       writeFileSync(join(taskDir(plain, "t1"), "plan.md"), "src/a.ts\n")
-      const result = await checkScope(plain, makeTask(null), config())
+      const result = await checkScope(plain, makeTask(null))
       expect(result.state).toBe("skipped")
       expect(result.reason).toMatch(/git/i)
     } finally {
@@ -139,7 +139,7 @@ describe("checkScope", () => {
     write("src/keep.ts", "changed\n")
     write("src/dir/x.ts")
     write("src/other.ts")
-    const result = await checkScope(repo, task, config())
+    const result = await checkScope(repo, task)
     expect(result.unplanned).toEqual(["src/other.ts"])
     expect(result.planned.sort()).toEqual(["src/dir/x.ts", "src/keep.ts"])
   })
@@ -148,7 +148,7 @@ describe("checkScope", () => {
     plan("Delete src/gone.ts.\n")
     rmSync(join(repo, "src/gone.ts"))
     rmSync(join(repo, "src/keep.ts"))
-    const result = await checkScope(repo, task, config())
+    const result = await checkScope(repo, task)
     expect(result.planned).toEqual(["src/gone.ts"])
     expect(result.unplanned).toEqual(["src/keep.ts"])
   })
@@ -159,11 +159,11 @@ describe("checkScope", () => {
     git("commit", "-q", "-m", "rename")
 
     plan("Rename to src/new.ts.\n")
-    const byNew = await checkScope(repo, task, config())
+    const byNew = await checkScope(repo, task)
     expect(byNew).toMatchObject({ state: "pass", unplanned: [] })
 
     plan("Rename src/old.ts.\n")
-    const byOld = await checkScope(repo, task, config())
+    const byOld = await checkScope(repo, task)
     expect(byOld.unplanned).toEqual(["src/new.ts"])
   })
 })
@@ -175,7 +175,7 @@ describe("checkScope renames with later edits", () => {
     git("commit", "-q", "-m", "rename")
     write("src/new.ts", "edited after the rename\n")
     plan("Rename to src/new.ts.\n")
-    expect(await checkScope(repo, task, config())).toMatchObject({ state: "pass", unplanned: [], planned: ["src/new.ts"] })
+    expect(await checkScope(repo, task)).toMatchObject({ state: "pass", unplanned: [], planned: ["src/new.ts"] })
   })
 })
 

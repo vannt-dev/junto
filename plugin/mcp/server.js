@@ -28274,7 +28274,7 @@ function mentioned(text, path10) {
   }
   return false;
 }
-async function checkScope(root, task, config2) {
+async function checkScope(root, task) {
   const text = planText(taskDir(root, task.id));
   if (text === null) {
     return {
@@ -28298,7 +28298,7 @@ async function checkScope(root, task, config2) {
   let ignored = 0;
   for (const change of changes) {
     if (change.status === "deleted" && renamedTo.has(change.path)) continue;
-    if (change.path.startsWith(".junto/") || lockfile(change.path) || !shouldStale(change.path, config2.staleIgnore)) {
+    if (change.path.startsWith(".junto/") || lockfile(change.path)) {
       ignored += 1;
       continue;
     }
@@ -28320,7 +28320,7 @@ async function runScopeGate(opts) {
   }
   const startedAt = (/* @__PURE__ */ new Date()).toISOString();
   const t0 = Date.now();
-  const check2 = await checkScope(root, task, opts.config);
+  const check2 = await checkScope(root, task);
   let state;
   let reason = check2.reason;
   if (check2.state === "skipped") {
@@ -28337,7 +28337,7 @@ ${shown.join("\n")}${more > 0 ? `
     state = "pass";
   }
   const output = `Scope check: ${check2.state.toUpperCase()}
-Planned: ${check2.planned.length}, unplanned: ${check2.unplanned.length}, not checked (lockfiles, staleIgnore): ${check2.ignored}
+Planned: ${check2.planned.length}, unplanned: ${check2.unplanned.length}, not checked (lockfiles, .junto): ${check2.ignored}
 ` + (check2.unplanned.length > 0 ? `
 Unplanned files:
 ${check2.unplanned.map((p) => `- ${p}`).join("\n")}
