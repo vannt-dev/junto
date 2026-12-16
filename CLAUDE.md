@@ -63,7 +63,7 @@ corepack pnpm --filter @junto/core add <package>
 
 ## Current status
 
-The latest release is `0.16.0` (2026-12-16). Released so far: the task lifecycle with user-only plan
+The latest release is `0.16.1` (2026-12-16). Released so far: the task lifecycle with user-only plan
 approval tied to the plan.md text and user-only abandon, a Stop hook that keeps Claude working until required gates pass, command gates with their own cwd and env and flaky retries, the Codex CLI installer, raising a task's size with escalate, manual checks recorded at finish, a digest of panel results, status across Git worktrees with a read-only board and a warning when the base moved since verify, hooks and commands, command and review gates bound to source hashes (OpenCodeReview and
 host CLI reviewers), config `rules` and skills, read-only status, review reports, and advisory
 consult/panel calls to Anthropic, OpenAI (or a compatible server) or a spawned CLI. `0.16.x` requires
