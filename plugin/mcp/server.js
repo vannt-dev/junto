@@ -28158,7 +28158,12 @@ async function resolveTaskChanges(root, baseCommit) {
   const resolver = new ChangedFileResolver();
   const committed = baseCommit && to ? await resolver.resolve(root, { base: baseCommit, head: to }) : [];
   const pending = await resolver.resolve(root);
-  return [...new Map([...committed, ...pending].map((change) => [change.path, change])).values()];
+  const merged = new Map(committed.map((change) => [change.path, change]));
+  for (const change of pending) {
+    const from = change.from ?? merged.get(change.path)?.from;
+    merged.set(change.path, from === void 0 ? change : { ...change, from });
+  }
+  return [...merged.values()];
 }
 async function resolveReviewScopes(root, baseCommit) {
   const resolver = new ChangedFileResolver();
@@ -28287,7 +28292,7 @@ async function checkScope(root, task, config2) {
     if (!(error2 instanceof ChangedFilesError)) throw error2;
     return { state: "skipped", planned: [], unplanned: [], ignored: 0, reason: `Cannot list the task's changed files: ${error2.message}` };
   }
-  const renamedTo = new Map(changes.flatMap((c3) => c3.status === "renamed" && c3.from ? [[c3.from, c3.path]] : []));
+  const renamedTo = new Map(changes.flatMap((c3) => c3.from ? [[c3.from, c3.path]] : []));
   const planned = [];
   const unplanned = [];
   let ignored = 0;
@@ -28305,6 +28310,7 @@ async function checkScope(root, task, config2) {
   return { state: unplanned.length > 0 ? "warn" : "pass", planned, unplanned, ignored };
 }
 var LISTED_IN_REASON = 20;
+var REMEDY = "Name each one in context.jsonl with a reason, or revert it.";
 async function runScopeGate(opts) {
   const { root, task, name, required: required2, runner } = opts;
   if (!validGateName(name)) {
@@ -28326,7 +28332,7 @@ async function runScopeGate(opts) {
     reason = `${check2.unplanned.length} changed file(s) are not named in plan.md or context.jsonl:
 ${shown.join("\n")}${more > 0 ? `
 - ... and ${more} more (see verdicts/${name}.log)` : ""}
-Name each one in context.jsonl with a reason, or revert it.` + (required2 ? "" : " This gate is not required, so this is a warning only.");
+` + REMEDY + (required2 ? "" : " This gate is not required, so this is a warning only.");
   } else {
     state = "pass";
   }
@@ -28335,6 +28341,7 @@ Planned: ${check2.planned.length}, unplanned: ${check2.unplanned.length}, not ch
 ` + (check2.unplanned.length > 0 ? `
 Unplanned files:
 ${check2.unplanned.map((p) => `- ${p}`).join("\n")}
+${REMEDY}
 ` : "") + (check2.state === "skipped" && reason ? `Reason: ${reason}
 ` : "");
   const dir = join11(taskDir(root, task.id), "verdicts");

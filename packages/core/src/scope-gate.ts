@@ -85,7 +85,7 @@ export async function checkScope(root: string, task: Task, config: Config): Prom
     return { state: "skipped", planned: [], unplanned: [], ignored: 0, reason: `Cannot list the task's changed files: ${error.message}` }
   }
 
-  const renamedTo = new Map(changes.flatMap(c => c.status === "renamed" && c.from ? [[c.from, c.path] as const] : []))
+  const renamedTo = new Map(changes.flatMap(c => c.from ? [[c.from, c.path] as const] : []))
   const planned: string[] = []
   const unplanned: string[] = []
   let ignored = 0
@@ -114,6 +114,7 @@ export interface RunScopeGateOptions {
 }
 
 const LISTED_IN_REASON = 20
+const REMEDY = "Name each one in context.jsonl with a reason, or revert it."
 
 /** Run a scope check and persist its evidence like any other gate. */
 export async function runScopeGate(opts: RunScopeGateOptions): Promise<VerdictFile> {
@@ -138,7 +139,7 @@ export async function runScopeGate(opts: RunScopeGateOptions): Promise<VerdictFi
     const more = check.unplanned.length - shown.length
     reason = `${check.unplanned.length} changed file(s) are not named in plan.md or context.jsonl:\n`
       + `${shown.join("\n")}${more > 0 ? `\n- ... and ${more} more (see verdicts/${name}.log)` : ""}\n`
-      + "Name each one in context.jsonl with a reason, or revert it."
+      + REMEDY
       + (required ? "" : " This gate is not required, so this is a warning only.")
   } else {
     state = "pass"
@@ -147,7 +148,8 @@ export async function runScopeGate(opts: RunScopeGateOptions): Promise<VerdictFi
   const output = `Scope check: ${check.state.toUpperCase()}\n`
     + `Planned: ${check.planned.length}, unplanned: ${check.unplanned.length}, `
     + `not checked (lockfiles, staleIgnore): ${check.ignored}\n`
-    + (check.unplanned.length > 0 ? `\nUnplanned files:\n${check.unplanned.map(p => `- ${p}`).join("\n")}\n` : "")
+    + (check.unplanned.length > 0
+      ? `\nUnplanned files:\n${check.unplanned.map(p => `- ${p}`).join("\n")}\n${REMEDY}\n` : "")
     + (check.state === "skipped" && reason ? `Reason: ${reason}\n` : "")
 
   const dir = join(taskDir(root, task.id), "verdicts")

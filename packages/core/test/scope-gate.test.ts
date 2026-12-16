@@ -168,6 +168,17 @@ describe("checkScope", () => {
   })
 })
 
+describe("checkScope renames with later edits", () => {
+  it("keeps a committed rename paired when the new path has a pending edit", async () => {
+    renameSync(join(repo, "src/old.ts"), join(repo, "src/new.ts"))
+    git("add", "-A")
+    git("commit", "-q", "-m", "rename")
+    write("src/new.ts", "edited after the rename\n")
+    plan("Rename to src/new.ts.\n")
+    expect(await checkScope(repo, task, config())).toMatchObject({ state: "pass", unplanned: [], planned: ["src/new.ts"] })
+  })
+})
+
 describe("runScopeGate", () => {
   const verdictFile = (name = "scope") => JSON.parse(readFileSync(join(taskDir(repo, "t1"), "verdicts", `${name}.json`), "utf-8"))
 
@@ -190,6 +201,7 @@ describe("runScopeGate", () => {
     expect(verdict.state).toBe("fail")
     expect(verdict.exitCode).toBe(1)
     expect(verdict.outputTail).toContain("src/extra.ts")
+    expect(verdict.outputTail).toMatch(/context\.jsonl with a reason, or revert it/)
   })
 
   it("passes a required gate when everything is planned", async () => {
