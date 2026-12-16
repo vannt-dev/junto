@@ -18,6 +18,7 @@ task must pass through its `review` phase first; ask the user to run `/junto:pan
 - `scope` lists unplanned files (a warning on a pass, a failure when the gate is required): for
   each file, either add a `{"file":"...","reason":"..."}` line to `context.jsonl` saying why the
   change was needed, or revert the change. Do not edit `plan.md` for this; that voids the approval.
-  A `scope` gate skipped for "no plan.md" (small tasks) needs no action.
+  A small task without `plan.md` passes the `scope` gate ("small task: no plan to compare");
+  no action is needed. A standard or deep task skipped for "no plan.md" needs a plan first.
 
 If a gate fails three consecutive times, stop changing code and reconsider the plan.

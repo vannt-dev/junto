@@ -28274,15 +28274,19 @@ function mentioned(text, path10) {
   }
   return false;
 }
+var SMALL_TASK_REASON = "small task: no plan to compare";
 async function checkScope(root, task) {
   const text = planText(taskDir(root, task.id));
   if (text === null) {
+    if (task.size === "small") {
+      return { state: "pass", planned: [], unplanned: [], ignored: 0, reason: SMALL_TASK_REASON };
+    }
     return {
       state: "skipped",
       planned: [],
       unplanned: [],
       ignored: 0,
-      reason: "This task has no plan.md (small tasks start without one), so there is no plan to compare the changes with."
+      reason: "This task has no plan.md, so there is no plan to compare the changes with."
     };
   }
   let changes;
@@ -28342,7 +28346,7 @@ Planned: ${check2.planned.length}, unplanned: ${check2.unplanned.length}, not ch
 Unplanned files:
 ${check2.unplanned.map((p) => `- ${p}`).join("\n")}
 ${REMEDY}
-` : "") + (check2.state === "skipped" && reason ? `Reason: ${reason}
+` : "") + (check2.state !== "warn" && reason ? `Reason: ${reason}
 ` : "");
   const dir = join11(taskDir(root, task.id), "verdicts");
   mkdirSync6(dir, { recursive: true });
