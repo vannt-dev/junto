@@ -247,6 +247,40 @@ test) can be allowed to run again. Set `retries` on that gate only:
   blocking the task, it does not make the flake go away.
 - `retries` applies to command gates only; a review gate that sets it is rejected.
 
+## Scope gate
+
+A `scope` gate checks that the change stayed inside the plan. It runs no command: it compares the
+files the task changed (commits since the task's base plus pending edits, the same list the review
+and rules use) with the files the task's `plan.md` and `context.jsonl` name.
+
+```json
+{
+  "schemaVersion": 1,
+  "gates": {
+    "scope": { "type": "scope", "required": false }
+  }
+}
+```
+
+- A changed file is planned when `plan.md` names its project-relative path (`src/a.ts`, also
+  `./src/a.ts` or `src\a.ts`), when one of its folders is named with a trailing `/` (`test/`), or
+  when a line of `context.jsonl` has it as `file`. A longer path does not count: `lib/src/a.ts` and
+  `src/a.tsx` do not name `src/a.ts`.
+- A deleted file counts like any other: named in the plan, it is planned. A rename that Git detects
+  counts by its new path; its old path is not listed again.
+- Lockfiles (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `Cargo.lock`, `go.sum`,
+  `poetry.lock`, `uv.lock` and others, at any depth), files matching `staleIgnore` (by default
+  Markdown and `docs/**`) and `.junto/` are never listed as unplanned.
+- With `required: false` (the default that `/junto:start` writes) unplanned files are a warning: the
+  gate passes and the verify result lists them. With `required: true` the gate fails until each file
+  is either named or reverted, which blocks `done`.
+- To accept a file, add `{"file":"src/helper.ts","reason":"..."}` to `context.jsonl`; editing
+  `plan.md` instead voids the plan approval. Otherwise revert the change.
+- A task without `plan.md` (small tasks start in build without one), or where Git cannot list the
+  changes, records the gate as `skipped`. A skipped gate never passes, so a required scope gate
+  blocks a small task; keep it non-required unless every task writes a plan.
+- `argv`, `cwd`, `env`, `retries`, `timeoutMs`, `provider` and `failOn` are rejected on a scope gate.
+
 ## Hooks: only in a junto project
 
 The plugin installs five hooks. Each first looks for a `.junto/` directory in the working directory
@@ -452,7 +486,8 @@ can be retained as project history.
 ## Current capabilities
 
 - Durable small, standard, and deep task lifecycles.
-- User-approved plans and evidence-backed quality gates.
+- User-approved plans and evidence-backed quality gates, including a scope gate that lists changed
+  files the plan does not name.
 - Read-only task status with next actions, blockers, gate state, advisory budget usage, and the
   latest panel digest.
 - Status across Git worktrees (`all`), an optional static HTML board, and a warning when the base

@@ -27,7 +27,7 @@ export interface RunGateOptions {
 }
 
 /** Take a byte-limited tail without splitting a UTF-8 character. */
-function tail(text: string, maxBytes: number): string {
+export function outputTail(text: string, maxBytes: number = OUTPUT_TAIL_BYTES): string {
   const buf = Buffer.from(text, "utf-8")
   if (buf.byteLength <= maxBytes) return text
   return new TextDecoder("utf-8", { fatal: false }).decode(buf.subarray(buf.byteLength - maxBytes))
@@ -228,7 +228,7 @@ export async function runGate(opts: RunGateOptions): Promise<VerdictFile> {
     state: outcome.state,
     startedAt,
     durationMs: Date.now() - t0,
-    outputTail: tail(output, OUTPUT_TAIL_BYTES),
+    outputTail: outputTail(output),
     outputBytes: Buffer.byteLength(output, "utf-8"),
     outputFile: `verdicts/${name}.log`,
     runner,

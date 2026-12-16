@@ -7,6 +7,7 @@ import { readActiveId, readTask, renderBoard, writeTask } from "@junto/core"
 import { statusTool } from "../src/tools/status.js"
 import { taskTool } from "../src/tools/task.js"
 import { verifyTool } from "../src/tools/verify.js"
+import { advanceTool } from "../src/tools/advance.js"
 
 let root: string
 let roots: string[] = []
@@ -223,5 +224,71 @@ describe("verifyTool retries", () => {
       gates: [{ name: "tests", required: true, state: "pass", retry: "FLAKY: passed on attempt 2 (exit 4, 0)" }],
     } }], new Date(0))
     expect(html).toMatch(/FLAKY: passed on attempt 2 \(exit 4, 0\)/)
+  })
+})
+
+describe("verifyTool scope gate", () => {
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" })
+  const setupScope = (required: boolean) => {
+    setup({})
+    writeFileSync(join(root, ".junto", "config.json"), JSON.stringify({ schemaVersion: 1, gates: {
+      tests: OK, scope: { type: "scope", required },
+    } }))
+    git("init", "-q")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "t")
+    git("config", "commit.gpgsign", "false")
+    writeFileSync(join(root, "keep.ts"), "x\n")
+    writeFileSync(join(root, ".gitignore"), ".junto/\n")
+    git("add", ".")
+    git("commit", "-q", "-m", "init")
+  }
+  const writePlan = (text: string) => writeFileSync(join(root, ".junto", "tasks", readActiveId(root) ?? "", "plan.md"), text)
+
+  it("is skipped without a plan and does not stop the other gates", async () => {
+    await taskTool(ctx(), { action: "start", title: "X", size: "small" })
+    writeFileSync(join(root, ".junto", "config.json"), JSON.stringify({ schemaVersion: 1, gates: {
+      tests: OK, scope: { type: "scope", required: false },
+    } }))
+    const id = readActiveId(root) ?? ""
+    const task = readTask(root, id)
+    task.gates.scope = { required: false, verdict: null, stale: false, failStreak: 0 }
+    writeTask(root, task)
+    const out = await verifyTool(ctx(), {})
+    expect(out).toMatch(/## tests - pass/)
+    expect(out).toMatch(/## scope - skipped/)
+    expect(out).toMatch(/no plan\.md/i)
+  })
+
+  it("passes a non-required gate and lists the unplanned files in the result", async () => {
+    setupScope(false)
+    await taskTool(ctx(), { action: "start", title: "X", size: "small" })
+    writePlan("1. Edit keep.ts\n")
+    writeFileSync(join(root, "keep.ts"), "changed\n")
+    writeFileSync(join(root, "extra.ts"), "x\n")
+    const out = await verifyTool(ctx(), { gates: ["scope"] })
+    expect(out).toMatch(/## scope - pass/)
+    expect(out).toContain("- extra.ts")
+    expect(out).not.toContain("- keep.ts")
+    expect(out).toMatch(/warning only/i)
+    expect(readTask(root, readActiveId(root) ?? "").gates.scope?.failStreak).toBe(0)
+  })
+
+  it("fails a required gate with unplanned files, which blocks done", async () => {
+    setupScope(true)
+    await taskTool(ctx(), { action: "start", title: "X", size: "small" })
+    writePlan("1. Edit keep.ts\n")
+    writeFileSync(join(root, "extra.ts"), "x\n")
+    await advanceTool(ctx(), { to: "verify" })
+    const out = await verifyTool(ctx(), {})
+    expect(out).toMatch(/## tests - pass/)
+    expect(out).toMatch(/## scope - fail/)
+    expect(out).toContain("extra.ts")
+    await expect(advanceTool(ctx(), { to: "done" })).rejects.toThrow(/scope/)
+
+    writeFileSync(join(root, ".junto", "tasks", readActiveId(root) ?? "", "context.jsonl"),
+      `${JSON.stringify({ file: "extra.ts", reason: "helper the plan missed" })}\n`)
+    expect(await verifyTool(ctx(), { gates: ["scope"] })).toMatch(/## scope - pass/)
+    await advanceTool(ctx(), { to: "done" })
   })
 })

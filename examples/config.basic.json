@@ -10,6 +10,10 @@
       "argv": ["npm", "run", "typecheck"],
       "required": true,
       "timeoutMs": 120000
+    },
+    "scope": {
+      "type": "scope",
+      "required": false
     }
   }
 }

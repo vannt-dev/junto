@@ -1,5 +1,5 @@
 import {
-  captureReviewFingerprint, captureSourceFingerprint, captureVerifyBase, CliReviewProvider, OpenCodeReviewProvider, ScopedReviewProvider, readActiveId, readConfig, readTask, resolveReviewScopes, retryNote, runGate, runReviewGate, updateTask,
+  captureReviewFingerprint, captureSourceFingerprint, captureVerifyBase, CliReviewProvider, OpenCodeReviewProvider, ScopedReviewProvider, readActiveId, readConfig, readTask, resolveReviewScopes, retryNote, runGate, runReviewGate, runScopeGate, updateTask,
   writeReviewBackground,
 } from "@junto/core"
 import type { Config, GateSpec, Task, VerdictFile } from "@junto/core"
@@ -14,8 +14,8 @@ function render(v: VerdictFile, streak: number, cwd: string | undefined): string
     + `(${v.durationMs}ms${cwd === undefined ? "" : `, cwd: ${cwd}`})`
 
   if (v.state === "pass") {
-    // Successful output is intentionally terse.
-    return `${head}\nPassed. Full output: ${v.outputFile}.`
+    // Successful output is intentionally terse; a reason on a pass is a warning the agent must see.
+    return `${head}\n${v.reason === undefined ? "" : `${v.reason}\n`}Passed. Full output: ${v.outputFile}.`
   }
 
   if (v.state === "skipped") {
@@ -94,7 +94,10 @@ export async function verifyTool(ctx: ToolContext, input: { gates?: string[] }):
     const sourceFingerprint = spec.type === "review" ? null : captureSourceFingerprint(ctx.root, config, spec)
     const verdict = spec.type === "review"
       ? await runReview(ctx, task, name, spec, config)
-      : await runGate({ root: ctx.root, taskId: id, name, spec, runner: ctx.runner, ...(sourceFingerprint ? { sourceFingerprint } : {}) })
+      : spec.type === "scope"
+        ? await runScopeGate({ root: ctx.root, task, config, name, required: status.required, runner: ctx.runner,
+          ...(sourceFingerprint ? { sourceFingerprint } : {}) })
+        : await runGate({ root: ctx.root, taskId: id, name, spec, runner: ctx.runner, ...(sourceFingerprint ? { sourceFingerprint } : {}) })
 
     // Build the path from the validated name rather than coupling to outputFile formatting.
     status.verdict = `verdicts/${name}.json`

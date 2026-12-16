@@ -42,7 +42,7 @@ describe("start command runs in one turn", () => {
   const start = readFileSync(join(COMMANDS, "start.md"), "utf8")
 
   it("shows the config format instead of leaving it to a guess", () => {
-    for (const marker of ['"schemaVersion": 1', '"argv"', '"required"', "examples/config.basic.json"]) {
+    for (const marker of ['"schemaVersion": 1', '"argv"', '"required"', '"type": "scope"', "examples/config.basic.json"]) {
       expect(start).toContain(marker)
     }
   })

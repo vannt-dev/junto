@@ -15,5 +15,9 @@ task must pass through its `review` phase first; ask the user to run `/junto:pan
   unticked: do the ones you can actually carry out and tick them, and name the rest as not done.
 - `fail`: fix the cause and rerun `junto__verify`; code changes invalidate old verdicts.
 - `skipped`: explain which tool is missing and how to install it; this is not a pass.
+- `scope` lists unplanned files (a warning on a pass, a failure when the gate is required): for
+  each file, either add a `{"file":"...","reason":"..."}` line to `context.jsonl` saying why the
+  change was needed, or revert the change. Do not edit `plan.md` for this; that voids the approval.
+  A `scope` gate skipped for "no plan.md" (small tasks) needs no action.
 
 If a gate fails three consecutive times, stop changing code and reconsider the plan.

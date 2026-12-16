@@ -4146,7 +4146,7 @@ function gateCwdProblem(cwd) {
 }
 var MAX_GATE_RETRIES = 5;
 var gateSpecSchema = external_exports.object({
-  type: external_exports.enum(["command", "review"]).optional(),
+  type: external_exports.enum(["command", "review", "scope"]).optional(),
   argv: external_exports.array(external_exports.string()).min(1).optional(),
   provider: external_exports.enum(["open-code-review", "cli"]).optional(),
   failOn: external_exports.array(reviewSeveritySchema).min(1).optional(),
@@ -4169,6 +4169,13 @@ var gateSpecSchema = external_exports.object({
   for (const field of ["cwd", "env", "retries"]) {
     if (!command && spec[field] !== void 0) {
       ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message: `${field} is only supported on a command gate`, path: [field] });
+    }
+  }
+  if (spec.type === "scope") {
+    for (const field of ["argv", "provider", "failOn", "timeoutMs"]) {
+      if (spec[field] !== void 0) {
+        ctx.addIssue({ code: external_exports.ZodIssueCode.custom, message: `${field} is not used by a scope gate`, path: [field] });
+      }
     }
   }
   const cwdProblem = spec.cwd === void 0 ? null : gateCwdProblem(spec.cwd);
