@@ -269,8 +269,8 @@ and rules use) with the files the task's `plan.md` and `context.jsonl` name.
 - A deleted file counts like any other: named in the plan, it is planned. A rename that Git detects
   counts by its new path; its old path is not listed again.
 - Lockfiles (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `Cargo.lock`, `go.sum`,
-  `poetry.lock`, `uv.lock` and others, at any depth), files matching `staleIgnore` (by default
-  Markdown and `docs/**`) and `.junto/` are never listed as unplanned.
+  `poetry.lock`, `uv.lock` and others, at any depth) and `.junto/` are never listed as unplanned.
+  `staleIgnore` does not apply here: a README or `docs/` edit the plan does not name is listed.
 - With `required: false` (the default that `/junto:start` writes) unplanned files are a warning: the
   gate passes and the verify result lists them. With `required: true` the gate fails until each file
   is either named or reverted, which blocks `done`.

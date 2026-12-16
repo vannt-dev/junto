@@ -6,7 +6,7 @@ All notable changes to junto are documented in this file. The project follows Se
 
 ### Added
 
-- Scope gate. A gate with `"type": "scope"` in `.junto/config.json` lists the files the task changed that its `plan.md` and `context.jsonl` do not name. Lockfiles, `staleIgnore` matches and `.junto/` never count, a deleted file named in the plan is planned, and a rename counts by its new path. With `required: false` the gate passes and the verify result shows the list as a warning; with `required: true` it fails and blocks `done`. A task without `plan.md` records it as `skipped`. `/junto:start` and `examples/config.basic.json` now include a non-required scope gate, and `/junto:verify` says to name each file in `context.jsonl` with a reason or revert it.
+- Scope gate. A gate with `"type": "scope"` in `.junto/config.json` lists the files the task changed that its `plan.md` and `context.jsonl` do not name. Lockfiles and `.junto/` never count (`staleIgnore` does not apply, so an unplanned README or `docs/` edit is listed), a deleted file named in the plan is planned, and a rename counts by its new path. With `required: false` the gate passes and the verify result shows the list as a warning; with `required: true` it fails and blocks `done`. A task without `plan.md` records it as `skipped`. `/junto:start` and `examples/config.basic.json` now include a non-required scope gate, and `/junto:verify` says to name each file in `context.jsonl` with a reason or revert it.
 - Changed files from a rename now carry the old path as `from`.
 
 ## [0.15.0] - 2026-12-10
