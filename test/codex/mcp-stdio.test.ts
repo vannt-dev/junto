@@ -1,4 +1,5 @@
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process"
+import { once } from "node:events"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
@@ -99,7 +100,13 @@ describe("Codex end to end, without Codex", () => {
       expect(result.isError ?? false).toBe(false)
       expect(result.content[0]?.text).toMatch(/Codex smoke|small/)
     } finally {
-      child.kill()
+      // Windows keeps the child's working directory locked until it has exited, and afterEach
+      // deletes that directory.
+      if (child.exitCode === null && child.signalCode === null) {
+        const exited = once(child, "exit")
+        child.kill()
+        await exited
+      }
     }
   })
 
